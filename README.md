@@ -28,3 +28,5 @@ python3 hat_orbit_trainer.py --episodes 8 --max-tiles 25 --temp 0.35 --out-dir .
 
 # Larger sweep
 python3 hat_orbit_trainer.py --episodes 50 --max-tiles 35 --temp 0.35 --out-dir ./hat_orbit_out
+```
+### optimally this may give a rotation for chiral iteration which allows a hat based linked list to be iteratable and indexable by int and RGB code while also traversable through possible adjoined sides.
