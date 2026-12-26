@@ -1,0 +1,2925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hat Orbit — Area Optimizer, Agent Trainer & Texture Generator</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(circle at 18% 22%, rgba(56, 189, 248, 0.14), transparent 36%),
+        radial-gradient(circle at 82% 18%, rgba(139, 92, 246, 0.16), transparent 38%),
+        radial-gradient(circle at 50% 88%, rgba(14, 165, 233, 0.08), transparent 44%),
+        linear-gradient(180deg, #06080f 0%, #090d1a 52%, #05070d 100%);
+      color: #f8fafc;
+      user-select: none; -webkit-user-select: none;
+    }
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #gameCanvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+    .glass-panel {
+      background: rgba(9, 13, 26, 0.82);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .ctrl-btn {
+      user-select: none; -webkit-user-select: none;
+      transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .ctrl-btn:active { transform: translateY(1px) scale(0.97); }
+    .ctrl-btn:disabled { opacity: 0.45; pointer-events: none; }
+    @keyframes calloutPop {
+      0% { opacity: 0; transform: translate(-50%, 14px) scale(0.92); clip-path: inset(0 100% 0 0); }
+      18% { opacity: 1; transform: translate(-50%, 0px) scale(1.03); clip-path: inset(0 0% 0 0); }
+      68% { opacity: 1; transform: translate(-50%, -12px) scale(1); clip-path: inset(0 0% 0 0); }
+      100% { opacity: 0; transform: translate(-50%, -36px) scale(0.96); clip-path: inset(0 0% 0 0); }
+    }
+    .combo-callout {
+      position: absolute; left: 50%; top: 34%;
+      animation: calloutPop 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      text-shadow: 0 6px 24px rgba(0, 0, 0, 0.8);
+      will-change: transform, opacity, clip-path;
+      white-space: nowrap;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    /* Custom slim scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.65); }
+    /* Selectable code area */
+    .selectable { user-select: text; -webkit-user-select: text; }
+  </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden">
+
+  <!-- Full-bleed Canvas (z-0) -->
+  <canvas id="gameCanvas" class="fixed inset-0 z-0"></canvas>
+
+  <!-- Floating Tile Hover Inspector -->
+  <div id="hoverInspector" class="hidden fixed z-20 pointer-events-none glass-panel rounded-lg px-2.5 py-1.5 font-mono text-[10px] leading-snug text-slate-200 border border-sky-400/30">
+    <div class="flex items-center gap-1.5">
+      <span id="hiSwatch" class="w-2.5 h-2.5 rounded-sm border border-white/40 shrink-0"></span>
+      <span id="hiTitle" class="font-bold text-white">Tile #1</span>
+      <span id="hiChunk" class="text-[9px] px-1 rounded bg-slate-800 text-sky-300">Δ</span>
+    </div>
+    <div id="hiColor" class="text-slate-300 mt-0.5">RGB(0,0,1) • #000001</div>
+    <div id="hiGeom" class="text-slate-400">Y0N • M0 • (0, 0)</div>
+  </div>
+
+  <!-- Animated Expansion / Milestone Callout Layer (z-20) -->
+  <div id="calloutLayer" class="fixed inset-0 z-20 pointer-events-none overflow-hidden"></div>
+
+  <!-- Toast Layer (z-50) -->
+  <div id="toast" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-full px-4 py-1.5 text-xs font-semibold text-emerald-300 border border-emerald-500/40 pointer-events-none"></div>
+
+  <!-- Top HUD (<header>, z-10) -->
+  <header class="fixed top-0 left-0 right-0 z-10 p-2 sm:p-3 flex flex-col gap-1.5 pointer-events-none">
+    <div class="flex flex-wrap items-start justify-between gap-2 w-full">
+      <!-- Left Cluster: Area-Maximization Metrics -->
+      <div class="glass-panel rounded-2xl px-3 py-1.5 sm:px-3.5 sm:py-2 flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4 pointer-events-auto">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.9)] animate-pulse"></span>
+          <span class="text-[11px] sm:text-xs font-extrabold tracking-wider uppercase text-slate-100">Hat Orbit</span>
+        </div>
+        <div class="h-5 w-px bg-slate-700/70 hidden sm:block"></div>
+        <div class="flex items-baseline gap-1">
+          <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Lv</span>
+          <span id="hudLevel" class="text-xs sm:text-sm font-extrabold text-violet-300 tabular-nums">1</span>
+        </div>
+        <div class="flex items-baseline gap-1">
+          <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Area</span>
+          <span id="hudArea" class="text-xs sm:text-sm font-extrabold text-white tabular-nums">6.7k</span>
+        </div>
+        <div class="flex flex-col gap-0.5 min-w-[78px] sm:min-w-[100px]">
+          <div class="flex items-center justify-between text-[9px] uppercase tracking-wider font-semibold">
+            <span class="text-slate-400">Fill</span>
+            <span id="hudFillPct" class="text-sky-300 tabular-nums font-mono">0.0%</span>
+          </div>
+          <div class="relative w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="hudFillBar" class="h-full bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400 rounded-full transition-all duration-150" style="width: 0%;"></div>
+            <div id="hudThreshTick" class="absolute top-0 bottom-0 w-0.5 bg-amber-300/90" style="left: 42%;" title="Expansion threshold"></div>
+          </div>
+        </div>
+        <div class="flex items-baseline gap-1">
+          <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Tiles</span>
+          <span id="hudTiles" class="text-xs sm:text-sm font-bold text-slate-100 tabular-nums">1</span>
+        </div>
+        <div class="flex items-baseline gap-1 hidden sm:flex">
+          <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Seams</span>
+          <span id="hudSeams" class="text-xs sm:text-sm font-bold text-amber-300 tabular-nums">13</span>
+        </div>
+        <div class="flex items-baseline gap-1 hidden md:flex">
+          <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Best</span>
+          <span id="hudBestCov" class="text-xs sm:text-sm font-bold text-emerald-300 tabular-nums">0.0%</span>
+        </div>
+      </div>
+
+      <!-- Right Cluster: Hold/Next + Mode Controls -->
+      <div class="flex items-center gap-1.5 pointer-events-auto">
+        <button id="btnHoldTop" type="button" class="ctrl-btn glass-panel rounded-xl px-1.5 py-1 sm:px-2 flex items-center gap-1.5 hover:border-sky-400/50 text-left" title="Hold / swap queued Tile ID (H)">
+          <canvas id="holdPreview" width="38" height="38" class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-950/60 border border-slate-700/60 shrink-0"></canvas>
+          <div class="leading-tight pr-0.5 hidden lg:block">
+            <div class="flex items-center gap-1">
+              <span class="text-[8px] font-bold uppercase tracking-wider text-slate-400">Hold</span>
+              <kbd class="text-[8px] font-mono px-1 rounded bg-slate-800 text-slate-300 border border-slate-700">H</kbd>
+            </div>
+            <div id="holdLabel" class="text-[11px] font-bold text-slate-100 font-mono">Empty</div>
+          </div>
+        </button>
+
+        <div class="glass-panel rounded-xl px-1.5 py-1 sm:px-2 flex items-center gap-1.5" title="Next unique Tile ID">
+          <canvas id="nextPreview" width="38" height="38" class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-950/60 border border-slate-700/60 shrink-0"></canvas>
+          <div class="leading-tight pr-0.5 hidden lg:block">
+            <div class="text-[8px] font-bold uppercase tracking-wider text-slate-400">Next</div>
+            <div id="nextLabel" class="text-[11px] font-bold text-slate-100 font-mono">#2</div>
+          </div>
+        </div>
+
+        <button id="btnIdBuffer" type="button" class="ctrl-btn glass-panel rounded-xl px-2 sm:px-2.5 py-2 text-[10px] sm:text-xs font-bold text-slate-200 hover:border-cyan-400/60 flex items-center gap-1.5 whitespace-nowrap" title="Toggle exact 24-bit RGB Tile-ID buffer view">
+          <span id="idBufDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span class="hidden sm:inline">ID Buffer</span>
+          <span class="sm:hidden">ID</span>
+        </button>
+
+        <button id="btnTrainer" type="button" class="ctrl-btn glass-panel rounded-xl px-2 sm:px-2.5 py-2 text-[10px] sm:text-xs font-bold text-sky-200 hover:border-sky-400/60 flex items-center gap-1.5 whitespace-nowrap">
+          <span id="trainerDot" class="w-2 h-2 rounded-full bg-sky-400"></span>
+          <span>Trainer</span>
+        </button>
+
+        <button id="btnExport" type="button" class="ctrl-btn glass-panel rounded-xl px-2 sm:px-2.5 py-2 text-[10px] sm:text-xs font-bold text-emerald-200 hover:border-emerald-400/60 whitespace-nowrap">
+          Export
+        </button>
+
+        <button id="btnReset" type="button" class="ctrl-btn glass-panel rounded-xl px-2 sm:px-2.5 py-2 text-[10px] sm:text-xs font-bold text-rose-200 hover:border-rose-400/60 whitespace-nowrap">
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <!-- Sub-row: Storage Compression Telemetry + Perimeter Status Pill + Side/Var Readout -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5 w-full">
+      <div class="glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-mono text-slate-300 flex items-center gap-2 pointer-events-auto tabular-nums">
+        <span class="text-slate-400">STORAGE</span>
+        <span>Naive <strong id="hudNaiveBytes" class="text-slate-100">224B</strong></span>
+        <span class="text-slate-600">→</span>
+        <span>Chunk+Δ <strong id="hudCompBytes" class="text-cyan-300">6B</strong></span>
+        <span class="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold" id="hudCompRatio">37.3x</span>
+        <span class="hidden md:inline text-slate-400">| Chunks <strong id="hudChunkCount" class="text-violet-300">0</strong> • Δ <strong id="hudDeltaCount" class="text-sky-300">1</strong></span>
+      </div>
+
+      <div class="flex items-center gap-1.5 pointer-events-auto">
+        <div id="perimeterPill" class="glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-semibold flex items-center gap-1.5 text-emerald-300 border-emerald-500/30">
+          <span id="perimeterDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="perimeterText">R=240 • Exp @ 42%</span>
+        </div>
+        <div class="hidden sm:flex glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-mono font-semibold text-fuchsia-200 tabular-nums items-center gap-1" title="Current run opening yaw, chirality, hue phase & seed">
+          <span id="hudOpeningReadout">Y0N • +0°</span>
+        </div>
+        <div class="glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-mono font-bold text-sky-200 tabular-nums">
+          <span id="hudSideReadout">Side 0/0 • Var 0/0</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Collapsible Agent Trainer Drawer (bottom-left above footer) -->
+  <aside id="trainerPanel" class="hidden fixed bottom-20 sm:bottom-16 left-2 sm:left-3 z-20 w-[calc(100vw-16px)] max-w-[330px] max-h-[66vh] glass-panel rounded-2xl p-3 flex flex-col gap-2.5 overflow-y-auto border border-sky-400/25">
+    <div class="flex items-center justify-between border-b border-slate-700/70 pb-1.5">
+      <div class="flex items-center gap-2">
+        <span id="trStateDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span class="text-xs font-extrabold uppercase tracking-wider text-white">Self-Play Agent Trainer</span>
+      </div>
+      <button id="btnCloseTrainer" type="button" class="text-[10px] font-bold text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800/80">✕</button>
+    </div>
+
+    <!-- Action buttons -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="btnTrain25" type="button" class="ctrl-btn py-1.5 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[11px] font-bold text-sky-200">Train +25 Ep</button>
+      <button id="btnAutoTrain" type="button" class="ctrl-btn py-1.5 px-2 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-[11px] font-bold text-violet-200">Auto-Train</button>
+      <button id="btnWatchBest" type="button" class="ctrl-btn py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] font-bold text-emerald-200">Watch Best</button>
+      <button id="btnStopTrainer" type="button" class="ctrl-btn py-1.5 px-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-[11px] font-bold text-rose-200" disabled>Stop</button>
+    </div>
+
+    <!-- Speed & Expansion Threshold -->
+    <div class="grid grid-cols-2 gap-2 text-[10px]">
+      <div class="flex flex-col gap-1">
+        <span class="text-slate-400 uppercase font-bold">Watch Speed</span>
+        <div class="flex gap-1">
+          <button type="button" data-speed="1" class="speed-btn flex-1 py-1 rounded bg-slate-800 border border-slate-600/60 font-mono font-bold text-slate-300">1x</button>
+          <button type="button" data-speed="4" class="speed-btn flex-1 py-1 rounded bg-sky-500/30 border border-sky-400/60 font-mono font-bold text-white">4x</button>
+          <button type="button" data-speed="12" class="speed-btn flex-1 py-1 rounded bg-slate-800 border border-slate-600/60 font-mono font-bold text-slate-300">MAX</button>
+        </div>
+      </div>
+      <div class="flex flex-col gap-1">
+        <div class="flex justify-between font-bold">
+          <span class="text-slate-400 uppercase">Exp Thresh</span>
+          <span id="threshLabel" class="text-amber-300 font-mono">42%</span>
+        </div>
+        <input id="threshSlider" type="range" min="25" max="60" step="1" value="42" class="w-full accent-amber-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer mt-1" />
+      </div>
+    </div>
+
+    <!-- Non-Deterministic Exploration & Opening Controls -->
+    <div class="rounded-lg bg-slate-900/60 border border-slate-700/60 p-2 space-y-2 text-[10px]">
+      <div class="flex flex-col gap-1">
+        <div class="flex justify-between font-bold">
+          <span class="text-slate-400 uppercase">Policy Temp (Randomness)</span>
+          <span id="tempLabel" class="text-fuchsia-300 font-mono">0.35</span>
+        </div>
+        <input id="tempSlider" type="range" min="0" max="1.5" step="0.05" value="0.35" class="w-full accent-fuchsia-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer" />
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none">
+          <input id="chkRandomOpening" type="checkbox" checked class="accent-sky-400 rounded" />
+          <span class="font-bold text-slate-200">Random Opening</span>
+        </label>
+        <button id="btnNewSeed" type="button" class="ctrl-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9px] font-bold text-sky-300">New Seed</button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="text-slate-400 uppercase font-bold shrink-0">Seed</span>
+        <input id="seedInput" type="text" placeholder="Blank = random" class="w-full px-2 py-1 rounded bg-slate-950/90 border border-slate-700/80 text-[10px] font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400/60" />
+      </div>
+    </div>
+
+    <!-- Trainer KPIs -->
+    <div class="grid grid-cols-4 gap-1.5 text-center font-mono">
+      <div class="rounded-lg bg-slate-900/80 border border-slate-700/60 p-1.5">
+        <div class="text-[8px] text-slate-400 uppercase">Ep</div>
+        <div id="trEpisodes" class="text-xs font-bold text-white tabular-nums">0</div>
+      </div>
+      <div class="rounded-lg bg-slate-900/80 border border-slate-700/60 p-1.5">
+        <div class="text-[8px] text-slate-400 uppercase">Best %</div>
+        <div id="trBestCov" class="text-xs font-bold text-emerald-300 tabular-nums">0.0%</div>
+      </div>
+      <div class="rounded-lg bg-slate-900/80 border border-slate-700/60 p-1.5">
+        <div class="text-[8px] text-slate-400 uppercase">Area</div>
+        <div id="trBestArea" class="text-xs font-bold text-sky-300 tabular-nums">0</div>
+      </div>
+      <div class="rounded-lg bg-slate-900/80 border border-slate-700/60 p-1.5">
+        <div class="text-[8px] text-slate-400 uppercase">Best Lv</div>
+        <div id="trBestLv" class="text-xs font-bold text-violet-300 tabular-nums">1</div>
+      </div>
+    </div>
+
+    <!-- Learning Curve Sparkline -->
+    <div class="rounded-lg bg-slate-950/70 border border-slate-700/60 p-2">
+      <div class="flex items-center justify-between text-[9px] font-mono mb-1">
+        <span class="text-slate-400 uppercase font-bold">Coverage Learning Curve</span>
+        <span class="flex items-center gap-2">
+          <span class="text-sky-300">● Ep</span>
+          <span class="text-emerald-300">● Best</span>
+        </span>
+      </div>
+      <canvas id="sparklineCanvas" width="290" height="68" class="w-full h-[68px] block rounded"></canvas>
+    </div>
+
+    <!-- Policy Weights (CEM / Elitist ES) -->
+    <div class="rounded-lg bg-slate-900/60 border border-slate-700/60 p-2">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-[9px] font-mono font-bold text-slate-400 uppercase">Best Policy Weights (CEM/ES)</span>
+        <button id="btnResetWeights" type="button" class="text-[9px] font-bold text-slate-400 hover:text-rose-300">Reset Wts</button>
+      </div>
+      <div id="weightsList" class="space-y-1 font-mono text-[9px]"></div>
+    </div>
+
+    <!-- Auto-play human helper status -->
+    <div id="trStatusLine" class="text-[10px] font-mono text-slate-400 truncate">Idle — Ready to train headless CEM/ES loop.</div>
+  </aside>
+
+  <!-- Collapsible Token Debug Readout (bottom-right) -->
+  <div class="fixed bottom-20 sm:bottom-3 right-3 z-20 flex flex-col items-end gap-2">
+    <div id="tokenDebugPanel" class="hidden w-52 glass-panel rounded-xl p-2.5 font-mono text-[10px] leading-snug text-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-700/70 pb-1 mb-1.5">
+        <span class="text-slate-400 uppercase font-bold">Valid FIT</span>
+        <span id="tokValidCount" class="text-emerald-300 font-bold tabular-nums">0</span>
+      </div>
+      <div class="space-y-1 border-b border-slate-700/60 pb-1.5 mb-1.5">
+        <div class="flex justify-between"><span class="text-slate-400">NODE_SET</span><span id="tokNodeCount" class="text-sky-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">CLUSTERS</span><span id="tokClusterCount" class="text-violet-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">MODE</span><span id="tokModeType" class="text-amber-200 truncate max-w-[110px]">—</span></div>
+      </div>
+      <div class="space-y-1 border-b border-slate-700/60 pb-1.5 mb-1.5">
+        <div class="flex justify-between"><span class="text-slate-400">OVERLAP</span><span id="tokRejOverlap" class="text-rose-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">SWEEP</span><span id="tokRejSweep" class="text-orange-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">SEAM_ERR</span><span id="tokRejSeam" class="text-amber-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">INWARD</span><span id="tokRejInward" class="text-yellow-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">LENGTH</span><span id="tokRejLength" class="text-sky-300 tabular-nums">0</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">RING_BREACH</span><span id="tokRejRing" class="text-fuchsia-300 tabular-nums">0</span></div>
+      </div>
+      <div class="space-y-0.5 text-[9px]">
+        <div class="flex justify-between"><span class="text-slate-400">CHUNK_BYTES</span><span id="tokChunkBytes" class="text-violet-300 tabular-nums">0B</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">DELTA_BYTES</span><span id="tokDeltaBytes" class="text-sky-300 tabular-nums">0B</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">NAIVE_BYTES</span><span id="tokNaiveBytes" class="text-slate-300 tabular-nums">0B</span></div>
+      </div>
+      <div class="space-y-0.5 text-[9px] border-t border-slate-700/60 pt-1.5 mt-1.5">
+        <div class="flex justify-between"><span class="text-slate-400">OPEN_SEED</span><span id="tokOpenSeed" class="text-fuchsia-300 tabular-nums">—</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">OPEN_POSE</span><span id="tokOpenPose" class="text-emerald-300 tabular-nums">Y0N (0,0)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">HUE_PHASE</span><span id="tokOpenHue" class="text-amber-200 tabular-nums">+0°</span></div>
+      </div>
+    </div>
+    <button id="btnToggleTokens" type="button" class="ctrl-btn glass-panel rounded-lg px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-300 hover:text-white hover:border-sky-400/50">
+      Tokens
+    </button>
+  </div>
+
+  <!-- Bottom Control Bar (<footer>, z-10) -->
+  <footer class="fixed bottom-3 left-0 right-0 z-10 flex justify-center px-2 sm:px-3 pointer-events-none">
+    <div class="glass-panel rounded-2xl p-1.5 sm:p-2 flex items-center gap-1 sm:gap-2 pointer-events-auto shadow-2xl max-w-full overflow-x-auto">
+      <button id="btnPrev" type="button" class="ctrl-btn px-2 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[11px] sm:text-sm font-bold text-slate-100 whitespace-nowrap">
+        ◀ Prev Anchor
+      </button>
+      <button id="btnNext" type="button" class="ctrl-btn px-2 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[11px] sm:text-sm font-bold text-slate-100 whitespace-nowrap">
+        Next Anchor ▶
+      </button>
+      <button id="btnStep" type="button" class="ctrl-btn px-2 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[11px] sm:text-sm font-bold text-sky-200 whitespace-nowrap">
+        ↓ Step
+      </button>
+      <button id="btnHoldBottom" type="button" class="ctrl-btn px-2 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[11px] sm:text-sm font-bold text-violet-200 whitespace-nowrap">
+        Hold
+      </button>
+      <button id="btnLock" type="button" class="ctrl-btn px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 border border-sky-300/60 text-[11px] sm:text-sm font-extrabold tracking-wider uppercase text-white shadow-[0_0_20px_rgba(56,189,248,0.4)] whitespace-nowrap">
+        LOCK
+      </button>
+    </div>
+  </footer>
+
+  <!-- Export Optimized Hat Texture Code Modal (#exportModal) -->
+  <div id="exportModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm">
+    <div class="glass-panel rounded-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden border border-emerald-500/35">
+      <div class="px-4 sm:px-5 py-3 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm sm:text-base font-extrabold text-white">Export Optimized Hat Texture Generator</h2>
+          <p class="text-[11px] text-slate-400">Standalone JS generator & JSON snapshot with learned weights, expansion schedule & chunked binary layout.</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btnTabJs" type="button" class="ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/25 border border-emerald-400/50 text-emerald-200">JS Module</button>
+          <button id="btnTabJson" type="button" class="ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-600/60 text-slate-300">JSON Snapshot</button>
+          <button id="btnCloseExport" type="button" class="ctrl-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 border border-slate-600/60">Close</button>
+        </div>
+      </div>
+
+      <!-- Technical Note: Local Packing vs Exact H/T/P/F Substitution -->
+      <div class="mx-4 sm:mx-5 mt-3 rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 text-[11px] leading-relaxed text-amber-100/95">
+        <strong class="text-amber-300 font-bold">Technical Note — Local Packing vs. Exact H/T/P/F Substitution:</strong>
+        This exported generator uses a <strong>trained greedy local edge-by-edge packing policy</strong> optimized for finite circular fill under boundary and non-convex collision constraints. By contrast, an exact <strong>H/T/P/F hierarchical metatile substitution</strong> (Smith–Myers–Kaplan–Goodman-Strauss) recursively inflates four supertile families to guarantee an infinite, strictly aperiodic, 100% gap-free plane tiling with zero voids. For finite decals or game rings, local trained packing yields compact chunked layouts and interactive organic rims; for seamless infinite GPU shader textures without internal gaps, seed a domain using H/T/P/F substitution and reuse the unique 24-bit Tile-ID + chunk compression pipeline here.
+      </div>
+
+      <div class="p-4 sm:p-5 flex-1 min-h-0 flex flex-col gap-3">
+        <pre id="exportCodeBox" class="selectable flex-1 min-h-[200px] max-h-[42vh] overflow-auto rounded-xl bg-slate-950/90 border border-slate-700/80 p-3 font-mono text-[10px] sm:text-[11px] leading-relaxed text-sky-100 whitespace-pre"></pre>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="exportMeta" class="font-mono text-[10px] text-slate-400">0 bytes • 0 chunks • 0 delta tiles</span>
+          <div class="flex items-center gap-2">
+            <button id="btnCopyExport" type="button" class="ctrl-btn px-3.5 py-2 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-xs font-bold text-sky-100">Copy Code</button>
+            <button id="btnDownloadExport" type="button" class="ctrl-btn px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-xs font-extrabold text-white shadow">Download File</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Orbit Saturated / Deadlock Modal (#gameOverModal) -->
+  <div id="gameOverModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+    <div class="glass-panel rounded-2xl w-full max-w-md p-6 border border-rose-500/40 text-center">
+      <span class="inline-block px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-rose-500/20 text-rose-300 border border-rose-500/40 mb-3">
+        Orbit Saturated
+      </span>
+      <h2 id="goTitle" class="text-2xl font-extrabold text-white mb-2">Ring Deadlock</h2>
+      <p id="goDesc" class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-5">
+        No valid non-overlapping hat placements remain inside the active circular boundary.
+      </p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-5">
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/70 p-2.5">
+          <div class="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Area</div>
+          <div id="goArea" class="text-sm font-extrabold text-white tabular-nums mt-0.5">0</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/70 p-2.5">
+          <div class="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Fill %</div>
+          <div id="goFill" class="text-sm font-extrabold text-sky-300 tabular-nums mt-0.5">0.0%</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/70 p-2.5">
+          <div class="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Tiles</div>
+          <div id="goTiles" class="text-sm font-extrabold text-emerald-300 tabular-nums mt-0.5">0</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/70 p-2.5">
+          <div class="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Level</div>
+          <div id="goLevel" class="text-sm font-extrabold text-violet-300 tabular-nums mt-0.5">1</div>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <button id="btnResetGameOver" type="button" class="ctrl-btn flex-1 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white shadow-lg">
+          Reset Orbit
+        </button>
+        <button id="btnGoOpenExport" type="button" class="ctrl-btn px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-xs sm:text-sm font-bold text-emerald-300">
+          Export
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. CONSTANTS, TOKENS & EXPANSION SCHEDULE
+      // ============================================================
+      const TILE_SCALE = 22;
+      const BOARD_CENTER = { x: 0, y: 0 };
+      const INITIAL_BOUNDARY_RADIUS = 240;
+      const RING_EXPANSION_STEP = 80;
+      const LAUNCH_RAY_MAGNITUDE = 140;
+      const GOLDEN_ANGLE = 137.50776405003785;
+      const OPENING_OFFSET_MAX_PX = 28;
+
+      function hashStringToSeed(str) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return h >>> 0;
+      }
+
+      function randomSeedUint32() {
+        try {
+          const arr = new Uint32Array(1);
+          crypto.getRandomValues(arr);
+          return (arr[0] ^ (Date.now() & 0xffffffff)) >>> 0;
+        } catch (e) {
+          return ((Math.random() * 0xffffffff) ^ Date.now()) >>> 0;
+        }
+      }
+
+      function createSeededRng(seedUint32) {
+        let a = seedUint32 >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function rollOpeningState(randomEnabled, optionalSeedStr) {
+        if (!randomEnabled) {
+          return {
+            seed: 'FIXED',
+            rootYaw: 0,
+            rootFlip: false,
+            rootOrigin: { x: 0, y: 0 },
+            colorPhaseOffset: 0,
+            rng: Math.random
+          };
+        }
+        const trimmed = (optionalSeedStr || '').trim();
+        const seedInt = trimmed ? hashStringToSeed(trimmed) : randomSeedUint32();
+        const rng = createSeededRng(seedInt);
+        const rootYaw = Math.floor(rng() * 6);
+        const rootFlip = rng() < 0.5;
+        const r = rng() * OPENING_OFFSET_MAX_PX;
+        const theta = rng() * Math.PI * 2;
+        const rootOrigin = {
+          x: Math.round(Math.cos(theta) * r * 10) / 10,
+          y: Math.round(Math.sin(theta) * r * 10) / 10
+        };
+        const colorPhaseOffset = Math.round(rng() * 3600) / 10;
+        const seedLabel = trimmed ? `"${trimmed.slice(0, 12)}"` : '0x' + seedInt.toString(16).toUpperCase().padStart(8, '0');
+        return { seed: seedLabel, seedInt, rootYaw, rootFlip, rootOrigin, colorPhaseOffset, rng };
+      }
+      const NAIVE_BYTES_PER_TILE = 224; // 13 verts Float32(x,y)=104B + 13 normals Float32(nx,ny)=104B + metadata(ID/RGB/yaw/flip)=16B
+      const CHUNK_HEADER_BYTES = 16;
+      const CHUNK_RECORD_BYTES = 6; // Int16 dx (2) + Int16 dy (2) + Uint8 yaw/flip/mate (1) + Uint8 flags (1)
+      const CHUNK_QUANT_SCALE = 8; // 0.125 px precision, ±4096 px relative range
+
+      const TOKEN_KIND = Object.freeze({
+        SIDE: 'SIDE',
+        FIT: 'FIT',
+        REJECT: 'REJECT',
+        ACTION: 'ACTION'
+      });
+
+      const REJECT_REASON = Object.freeze({
+        LENGTH: 'REJECT_LENGTH',
+        SEAM_ERR: 'REJECT_SEAM_ERR',
+        INWARD: 'REJECT_INWARD',
+        OVERLAP: 'REJECT_OVERLAP',
+        SWEEP: 'REJECT_SWEEP',
+        RING_BREACH: 'REJECT_RING_BREACH'
+      });
+
+      const ACTION_TYPE = Object.freeze({
+        PREV_SIDE: 'PREV_SIDE',
+        NEXT_SIDE: 'NEXT_SIDE',
+        STEP_INWARD: 'STEP_INWARD',
+        SWAP_HOLD: 'SWAP_HOLD',
+        LOCK: 'LOCK',
+        RESET: 'RESET'
+      });
+
+      // Unique deterministic per-tile color generator (Golden-ratio HSL + exact 24-bit RGB Tile-ID)
+      function idToPickRgb(id) {
+        const v = Math.max(0, Math.min(0xffffff, id | 0));
+        const r = (v >> 16) & 255;
+        const g = (v >> 8) & 255;
+        const b = v & 255;
+        const hex = '#' + r.toString(16).padStart(2, '0') + g.toString(16).padStart(2, '0') + b.toString(16).padStart(2, '0');
+        return { r, g, b, css: `rgb(${r},${g},${b})`, hex };
+      }
+
+      function hslToRgb(h, s, l) {
+        s /= 100; l /= 100;
+        const k = n => (n + h / 30) % 12;
+        const a = s * Math.min(l, 1 - l);
+        const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+        return {
+          r: Math.round(255 * f(0)),
+          g: Math.round(255 * f(8)),
+          b: Math.round(255 * f(4))
+        };
+      }
+
+      function tileColorForId(id, phaseOffset) {
+        const phase = (typeof phaseOffset === 'number') ? phaseOffset : ((typeof state !== 'undefined' && state && state.opening) ? state.opening.colorPhaseOffset : 0);
+        const hue = (((id * GOLDEN_ANGLE) + phase) % 360 + 360) % 360;
+        const sat = 66 + (id % 3) * 11;
+        const lit = 44 + ((id * 7) % 3) * 7;
+        const lightLit = Math.min(84, lit + 22);
+        const rgb = hslToRgb(hue, sat, lit);
+        const hex = '#' + rgb.r.toString(16).padStart(2, '0') + rgb.g.toString(16).padStart(2, '0') + rgb.b.toString(16).padStart(2, '0');
+        const pick = idToPickRgb(id);
+        return {
+          id,
+          hue: +hue.toFixed(2),
+          color: `hsl(${hue.toFixed(1)}, ${sat}%, ${lit}%)`,
+          light: `hsl(${hue.toFixed(1)}, ${Math.min(95, sat + 8)}%, ${lightLit}%)`,
+          hex,
+          pick
+        };
+      }
+
+      // ============================================================
+      // 2. EXACT 13-EDGE HAT MONOTILE GEOMETRY & TRANSFORM PIPELINE
+      // ============================================================
+      function buildHatMonotile13() {
+        const s3 = Math.sqrt(3);
+        const raw = [
+          [0, 0], [0, -1], [0, 3], [s3, 0], [-s3, 0],
+          [s3, 2], [s3, -2], [-s3, 2], [s3, 3],
+          [s3 / 2, -1.5], [-s3 / 2, 1.5],
+          [(3 * s3) / 2, 1.5], [(3 * s3) / 2, -1.5], [(-3 * s3) / 2, 1.5]
+        ];
+
+        let meanX = 0, meanY = 0;
+        for (const [x, y] of raw) { meanX += x; meanY += y; }
+        meanX /= raw.length; meanY /= raw.length;
+
+        const sorted = raw.map(([x, y]) => ({ x, y }))
+          .sort((a, b) => Math.atan2(a.y - meanY, a.x - meanX) - Math.atan2(b.y - meanY, b.x - meanX));
+
+        const pruned = [];
+        for (let i = 0; i < sorted.length; i++) {
+          const prev = sorted[(i - 1 + sorted.length) % sorted.length];
+          const curr = sorted[i];
+          const next = sorted[(i + 1) % sorted.length];
+          const v1x = curr.x - prev.x, v1y = curr.y - prev.y;
+          const v2x = next.x - curr.x, v2y = next.y - curr.y;
+          const l1 = Math.hypot(v1x, v1y) || 1;
+          const l2 = Math.hypot(v2x, v2y) || 1;
+          const crossNorm = Math.abs((v1x * v2y - v1y * v2x) / (l1 * l2));
+          const dot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+          if (crossNorm < 0.04 && dot > 0) continue;
+          pruned.push(curr);
+        }
+
+        let verts = pruned.slice(0, 13);
+        while (verts.length < 13 && sorted.length >= 13) verts.push(sorted[verts.length]);
+
+        let signedArea = 0;
+        for (let i = 0; i < verts.length; i++) {
+          const a = verts[i], b = verts[(i + 1) % verts.length];
+          signedArea += a.x * b.y - b.x * a.y;
+        }
+        if (signedArea < 0) verts.reverse();
+
+        let cx = 0, cy = 0, area2 = 0;
+        for (let i = 0; i < verts.length; i++) {
+          const a = verts[i], b = verts[(i + 1) % verts.length];
+          const c = a.x * b.y - b.x * a.y;
+          cx += (a.x + b.x) * c;
+          cy += (a.y + b.y) * c;
+          area2 += c;
+        }
+        if (Math.abs(area2) > 1e-6) {
+          cx /= (3 * area2); cy /= (3 * area2);
+        } else {
+          cx = meanX; cy = meanY;
+        }
+
+        const localVertices = verts.map(v => ({ x: v.x - cx, y: v.y - cy }));
+        const secondaryPivotLocal = {
+          x: (localVertices[0].x + localVertices[6].x) * 0.5,
+          y: (localVertices[0].y + localVertices[6].y) * 0.5
+        };
+        const localArea = Math.abs(area2) * 0.5;
+        return { localVertices, secondaryPivotLocal, localArea };
+      }
+
+      const HAT_BASE = buildHatMonotile13();
+      const HAT_AREA = HAT_BASE.localArea * TILE_SCALE * TILE_SCALE; // ~6706.50 px²
+
+      function normalizeYaw(step) { return ((step % 6) + 6) % 6; }
+
+      function applyYawAndFlipToLocalPt(pt, yawStep, flipped) {
+        const y = normalizeYaw(yawStep);
+        const angle = y * (Math.PI / 3);
+        const px = flipped ? -pt.x : pt.x;
+        const py = pt.y;
+        const c = Math.cos(angle), s = Math.sin(angle);
+        return { x: px * c - py * s, y: px * s + py * c };
+      }
+
+      function base0ToGlobalPt(basePt, globalYaw, globalFlipped, worldOrigin) {
+        const t = applyYawAndFlipToLocalPt(basePt, globalYaw, globalFlipped);
+        return { x: worldOrigin.x + t.x * TILE_SCALE, y: worldOrigin.y + t.y * TILE_SCALE };
+      }
+
+      function computeTileGeometry(globalYaw, globalFlipped, worldOrigin) {
+        const vertices = HAT_BASE.localVertices.map(v => base0ToGlobalPt(v, globalYaw, globalFlipped, worldOrigin));
+        const primaryCenter = { x: worldOrigin.x, y: worldOrigin.y };
+        const secondaryPivot = base0ToGlobalPt(HAT_BASE.secondaryPivotLocal, globalYaw, globalFlipped, worldOrigin);
+        const edges = [];
+        let radius = 0;
+
+        for (let i = 0; i < vertices.length; i++) {
+          const a = vertices[i], b = vertices[(i + 1) % vertices.length];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+          let nx = dy / len, ny = -dx / len;
+          if ((mid.x - primaryCenter.x) * nx + (mid.y - primaryCenter.y) * ny < 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+          const tangent = { x: -ny, y: nx };
+          edges.push({ index: i, a, b, mid, normal: { x: nx, y: ny }, tangent, length: len });
+          const d = Math.hypot(a.x - primaryCenter.x, a.y - primaryCenter.y);
+          if (d > radius) radius = d;
+        }
+        return { vertices, primaryCenter, secondaryPivot, edges, radius };
+      }
+
+      // Precompute the 12 canonical zero-origin geometries for instant lookup during seam solving
+      const ZERO_GEOM_CACHE = [];
+      for (const flip of [false, true]) {
+        for (let y = 0; y < 6; y++) {
+          ZERO_GEOM_CACHE[(flip ? 6 : 0) + y] = computeTileGeometry(y, flip, { x: 0, y: 0 });
+        }
+      }
+      function getZeroGeom(yaw, flip) {
+        return ZERO_GEOM_CACHE[(flip ? 6 : 0) + normalizeYaw(yaw)];
+      }
+
+      // Exact Non-Convex Collision Utilities (with exact bounding-circle broadphase)
+      function insetPoly(poly, amount) {
+        let cx = 0, cy = 0;
+        for (const p of poly) { cx += p.x; cy += p.y; }
+        cx /= poly.length; cy /= poly.length;
+        return poly.map(p => {
+          const dx = p.x - cx, dy = p.y - cy;
+          const d = Math.hypot(dx, dy) || 1;
+          const s = Math.max(0.05, d - amount) / d;
+          return { x: cx + dx * s, y: cy + dy * s };
+        });
+      }
+
+      function pointInNonConvexHat(pt, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i].x, yi = poly[i].y;
+          const xj = poly[j].x, yj = poly[j].y;
+          const intersect = ((yi > pt.y) !== (yj > pt.y)) &&
+            (pt.x < ((xj - xi) * (pt.y - yi)) / ((yj - yi) || 1e-9) + xi);
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      }
+
+      function segmentsIntersect(a, b, c, d) {
+        const ccw = (p1, p2, p3) => (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+        return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+      }
+
+      function polygonsOverlap(polyA, polyB, insetAmount = 1.2) {
+        const a = insetPoly(polyA, insetAmount);
+        const b = insetPoly(polyB, insetAmount);
+        let acx = 0, acy = 0, bcx = 0, bcy = 0;
+        for (const p of a) { acx += p.x; acy += p.y; }
+        acx /= a.length; acy /= a.length;
+        for (const p of b) { bcx += p.x; bcy += p.y; }
+        bcx /= b.length; bcy /= b.length;
+
+        if (pointInNonConvexHat({ x: acx, y: acy }, b)) return true;
+        if (pointInNonConvexHat({ x: bcx, y: bcy }, a)) return true;
+        for (const p of a) if (pointInNonConvexHat(p, b)) return true;
+        for (const p of b) if (pointInNonConvexHat(p, a)) return true;
+
+        for (let i = 0; i < a.length; i++) {
+          const a1 = a[i], a2 = a[(i + 1) % a.length];
+          for (let j = 0; j < b.length; j++) {
+            const b1 = b[j], b2 = b[(j + 1) % b.length];
+            if (segmentsIntersect(a1, a2, b1, b2)) return true;
+          }
+        }
+        return false;
+      }
+
+      function geomBroadphaseCouldOverlap(gA, gB) {
+        const dx = gA.primaryCenter.x - gB.primaryCenter.x;
+        const dy = gA.primaryCenter.y - gB.primaryCenter.y;
+        const r = gA.radius + gB.radius;
+        return (dx * dx + dy * dy) <= (r * r);
+      }
+
+      function raySegmentIntersect(ro, rd, a, b) {
+        const v1x = ro.x - a.x, v1y = ro.y - a.y;
+        const v2x = b.x - a.x, v2y = b.y - a.y;
+        const v3x = -rd.y, v3y = rd.x;
+        const dot = v2x * v3x + v2y * v3y;
+        if (Math.abs(dot) < 1e-8) return null;
+        const t1 = (v2x * v1y - v2y * v1x) / dot;
+        const t2 = (v1x * v3x + v1y * v3y) / dot;
+        if (t1 >= 0 && t2 >= 0 && t2 <= 1) return t1;
+        return null;
+      }
+
+      // Normal-cut tangent [min, max] span & opposite-normal (-n) ray-face probe
+      function evaluateNormalCutRayFace(parentTile, targetEdge, seatedGeom, allTiles, includeVisualRays = true) {
+        const n = targetEdge.normal;
+        const t = targetEdge.tangent;
+        const origin = targetEdge.mid;
+
+        let hMin = Infinity, hMax = -Infinity, nMax = -Infinity;
+        for (const v of seatedGeom.vertices) {
+          const dx = v.x - origin.x, dy = v.y - origin.y;
+          const h = dx * t.x + dy * t.y;
+          const p = dx * n.x + dy * n.y;
+          if (h < hMin) hMin = h;
+          if (h > hMax) hMax = h;
+          if (p > nMax) nMax = p;
+        }
+
+        const rayDir = { x: -n.x, y: -n.y };
+        const rayDist = Math.max(LAUNCH_RAY_MAGNITUDE, nMax + 24);
+        const samples = 5;
+        const rays = includeVisualRays ? [] : null;
+        let blockedRays = 0;
+
+        for (let i = 0; i < samples; i++) {
+          const frac = samples === 1 ? 0.5 : i / (samples - 1);
+          const h = hMin + (hMax - hMin) * (0.1 + 0.8 * frac);
+          const start = {
+            x: origin.x + t.x * h + n.x * rayDist,
+            y: origin.y + t.y * h + n.y * rayDist
+          };
+          let bestHitDist = Infinity;
+          let hitTileId = null;
+
+          for (const tile of allTiles) {
+            if (tile.id === parentTile.id) continue;
+            // Broadphase distance skip for ray vs tile circle
+            const tdx = tile.geom.primaryCenter.x - start.x;
+            const tdy = tile.geom.primaryCenter.y - start.y;
+            const proj = tdx * rayDir.x + tdy * rayDir.y;
+            if (proj < -tile.geom.radius || proj > rayDist + tile.geom.radius) continue;
+            const perpSq = (tdx * tdx + tdy * tdy) - proj * proj;
+            if (perpSq > tile.geom.radius * tile.geom.radius + 4) continue;
+
+            for (const edge of tile.geom.edges) {
+              const hit = raySegmentIntersect(start, rayDir, edge.a, edge.b);
+              if (hit !== null && hit < bestHitDist) {
+                bestHitDist = hit;
+                hitTileId = tile.id;
+              }
+            }
+          }
+
+          const blocked = hitTileId !== null && bestHitDist < (rayDist - 1.5);
+          if (blocked) blockedRays++;
+
+          if (includeVisualRays) {
+            const end = bestHitDist < Infinity
+              ? { x: start.x + rayDir.x * bestHitDist, y: start.y + rayDir.y * bestHitDist }
+              : { x: start.x + rayDir.x * rayDist, y: start.y + rayDir.y * rayDist };
+            rays.push({ start, end, blocked, hitTileId });
+          }
+        }
+
+        return {
+          hMin, hMax,
+          spanStart: includeVisualRays ? { x: origin.x + t.x * hMin, y: origin.y + t.y * hMin } : null,
+          spanEnd: includeVisualRays ? { x: origin.x + t.x * hMax, y: origin.y + t.y * hMax } : null,
+          rays,
+          blockedRays,
+          occluded: blockedRays === samples
+        };
+      }
+
+      // ============================================================
+      // 3. HatNodeSet & PatternSeamResolver
+      // ============================================================
+      class SeamTuple {
+        constructor(label, parentId, childId, parentSide, childSide) {
+          this.label = label;
+          this.parentId = parentId;
+          this.childId = childId;
+          this.parentSide = parentSide;
+          this.childSide = childSide;
+          this.timestamp = performance.now();
+        }
+      }
+
+      class HatNode {
+        constructor(tileId, subtype) {
+          this.tileId = tileId;
+          this.subtype = subtype || 'VertexAnchorNode';
+          this.sideSlots = new Array(13).fill(null);
+          this.parentId = null;
+          this.previousParentIds = [];
+          this.childrenIds = new Set();
+          this.dirtySearch = false;
+        }
+        markDirty() { this.dirtySearch = true; }
+      }
+
+      class VertexAnchorNode extends HatNode { constructor(id) { super(id, 'VertexAnchorNode'); } }
+      class BridgeChannelNode extends HatNode { constructor(id) { super(id, 'BridgeChannelNode'); } }
+      class ChiralPocketNode extends HatNode { constructor(id) { super(id, 'ChiralPocketNode'); } }
+      class RimFluxNode extends HatNode { constructor(id) { super(id, 'RimFluxNode'); } }
+
+      const SUBTYPE_NAMES = ['VertexAnchorNode', 'BridgeChannelNode', 'ChiralPocketNode', 'RimFluxNode'];
+
+      function inferNextNodeSubtype(clusterSize, sideIndex, parentTile) {
+        if (clusterSize === 0) return 'VertexAnchorNode';
+        if (sideIndex % 4 === 0) return 'BridgeChannelNode';
+        if (parentTile && parentTile.globalFlipped) return 'ChiralPocketNode';
+        return 'RimFluxNode';
+      }
+
+      function createTypedNode(tileId, subtype) {
+        if (subtype === 'BridgeChannelNode') return new BridgeChannelNode(tileId);
+        if (subtype === 'ChiralPocketNode') return new ChiralPocketNode(tileId);
+        if (subtype === 'RimFluxNode') return new RimFluxNode(tileId);
+        return new VertexAnchorNode(tileId);
+      }
+
+      class HatNodeSet {
+        constructor() {
+          this.nodes = new Map();
+          this.tiles = new Map();
+        }
+        add(tile) {
+          this.tiles.set(tile.id, tile);
+          if (!this.nodes.has(tile.id)) this.nodes.set(tile.id, createTypedNode(tile.id, tile.subtype));
+          return this.nodes.get(tile.id);
+        }
+        remove(tileId) {
+          const node = this.nodes.get(tileId);
+          if (node) {
+            for (let i = 0; i < 13; i++) {
+              const slot = node.sideSlots[i];
+              if (slot) {
+                const nb = this.nodes.get(slot.neighborId);
+                const nbTile = this.tiles.get(slot.neighborId);
+                if (nb) { nb.sideSlots[slot.neighborSide] = null; nb.childrenIds.delete(tileId); nb.markDirty(); }
+                if (nbTile) nbTile.occupiedEdges.delete(slot.neighborSide);
+              }
+            }
+          }
+          this.nodes.delete(tileId);
+          this.tiles.delete(tileId);
+        }
+        search(predicateOrId) {
+          if (typeof predicateOrId === 'function') {
+            for (const tile of this.tiles.values()) if (predicateOrId(tile, this.nodes.get(tile.id))) return tile;
+            return null;
+          }
+          return this.tiles.get(predicateOrId) || null;
+        }
+        listAll() { return Array.from(this.tiles.values()); }
+        searchAll(predicate) {
+          const out = [];
+          for (const tile of this.tiles.values()) if (predicate(tile, this.nodes.get(tile.id))) out.push(tile);
+          return out;
+        }
+        listSides(filterFn) {
+          const out = [];
+          for (const tile of this.tiles.values()) {
+            const node = this.nodes.get(tile.id);
+            for (const edge of tile.geom.edges) {
+              const entry = { tile, node, edge, occupied: tile.occupiedEdges.has(edge.index), sideKey: `${tile.id}:${edge.index}` };
+              if (!filterFn || filterFn(entry)) out.push(entry);
+            }
+          }
+          return out;
+        }
+        filterSides(predicate) { return this.listSides(predicate); }
+        swapModeType(nodeOrId, newModeType) {
+          const id = typeof nodeOrId === 'object' ? nodeOrId.id : nodeOrId;
+          const oldNode = this.nodes.get(id);
+          const tile = this.tiles.get(id);
+          if (!oldNode || !tile) return null;
+          const next = createTypedNode(id, newModeType);
+          next.sideSlots = oldNode.sideSlots.slice();
+          next.parentId = oldNode.parentId;
+          next.previousParentIds = oldNode.previousParentIds.slice();
+          next.childrenIds = new Set(oldNode.childrenIds);
+          next.markDirty();
+          this.nodes.set(id, next);
+          tile.subtype = newModeType;
+          return next;
+        }
+        linkSeam(parentTile, childTile, parentSide, childSide, seamTuple, resolver) {
+          const pNode = this.add(parentTile);
+          const cNode = this.add(childTile);
+          parentTile.occupiedEdges.add(parentSide);
+          childTile.occupiedEdges.add(childSide);
+          pNode.sideSlots[parentSide] = { neighborId: childTile.id, neighborSide: childSide };
+          cNode.sideSlots[childSide] = { neighborId: parentTile.id, neighborSide: parentSide };
+          pNode.childrenIds.add(childTile.id);
+          if (cNode.parentId === null) cNode.parentId = parentTile.id;
+          pNode.markDirty(); cNode.markDirty();
+          if (resolver && seamTuple) resolver.recordSeam(seamTuple);
+        }
+        getSplitClusters() {
+          const visited = new Set();
+          const clusters = [];
+          for (const tile of this.tiles.values()) {
+            if (visited.has(tile.id)) continue;
+            const comp = [];
+            const queue = [tile];
+            visited.add(tile.id);
+            while (queue.length > 0) {
+              const curr = queue.shift();
+              comp.push(curr);
+              const node = this.nodes.get(curr.id);
+              if (!node) continue;
+              for (let i = 0; i < 13; i++) {
+                const slot = node.sideSlots[i];
+                if (!slot || visited.has(slot.neighborId)) continue;
+                const nb = this.tiles.get(slot.neighborId);
+                if (nb) { visited.add(nb.id); queue.push(nb); }
+              }
+            }
+            clusters.push(comp);
+          }
+          return clusters;
+        }
+      }
+
+      class PatternSeamResolver {
+        constructor() {
+          this.histogram = new Map();
+        }
+        recordSeam(seamTuple) {
+          const key = `${seamTuple.label}:${seamTuple.parentSide}`;
+          this.histogram.set(key, (this.histogram.get(key) || 0) + 1);
+        }
+        solveVariantsForSide(parentTile, targetEdge, allTiles, maxVariants = 4) {
+          const variants = [];
+          const seenPosOrient = new Set();
+          const clearances = [0.5, 1.5, 2.5];
+
+          for (const childFlip of [false, true]) {
+            for (let yawStep = 0; yawStep < 6; yawStep++) {
+              const zeroGeom = getZeroGeom(yawStep, childFlip);
+              for (let mateSide = 0; mateSide < 13; mateSide++) {
+                const mateEdge = zeroGeom.edges[mateSide];
+                const ndot = mateEdge.normal.x * targetEdge.normal.x + mateEdge.normal.y * targetEdge.normal.y;
+                if (ndot > -0.85) continue;
+
+                for (const clearance of clearances) {
+                  const seatTarget = {
+                    x: targetEdge.mid.x - mateEdge.mid.x + targetEdge.normal.x * clearance,
+                    y: targetEdge.mid.y - mateEdge.mid.y + targetEdge.normal.y * clearance
+                  };
+                  const seatedGeom = computeTileGeometry(yawStep, childFlip, seatTarget);
+                  if (pointInNonConvexHat(seatedGeom.primaryCenter, parentTile.geom.vertices)) continue;
+
+                  let overlaps = false;
+                  for (const existing of allTiles) {
+                    if (!geomBroadphaseCouldOverlap(seatedGeom, existing.geom)) continue;
+                    if (polygonsOverlap(seatedGeom.vertices, existing.geom.vertices, 1.2)) {
+                      overlaps = true;
+                      break;
+                    }
+                  }
+                  if (overlaps) continue;
+
+                  const key = `${yawStep}:${childFlip ? 1 : 0}:${mateSide}`;
+                  if (seenPosOrient.has(key)) break;
+                  seenPosOrient.add(key);
+
+                  variants.push({
+                    label: `Y${yawStep}${childFlip ? 'F' : 'N'}_M${mateSide}`,
+                    childYaw: yawStep,
+                    childFlip,
+                    mateSide,
+                    clearance,
+                    ndot,
+                    seatTarget,
+                    seatedGeom
+                  });
+                  break;
+                }
+              }
+            }
+          }
+
+          variants.sort((a, b) => a.ndot - b.ndot || a.clearance - b.clearance);
+          return variants.slice(0, maxVariants);
+        }
+      }
+
+      // ============================================================
+      // 4. CHUNKED / INCREMENTAL STORAGE & COMPRESSION (ChunkStore)
+      // ============================================================
+      function uint8ToBase64(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin);
+      }
+
+      function base64ToUint8(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      class ChunkStore {
+        constructor() {
+          this.chunks = []; // immutable binary chunks
+          this.delta = [];  // active unfrozen delta buffer (tile summaries)
+          this.tileChunkMap = new Map(); // tileId -> chunkId
+        }
+        reset() {
+          this.chunks = [];
+          this.delta = [];
+          this.tileChunkMap.clear();
+        }
+        pushDelta(tile) {
+          this.delta.push({
+            id: tile.id,
+            x: tile.worldOrigin.x,
+            y: tile.worldOrigin.y,
+            yaw: normalizeYaw(tile.globalYaw),
+            flip: tile.globalFlipped ? 1 : 0,
+            mateSide: tile.mateSide || 0,
+            subtypeIdx: Math.max(0, SUBTYPE_NAMES.indexOf(tile.subtype)),
+            seamCount: tile.occupiedEdges.size
+          });
+        }
+        /** Freeze active delta tiles into an immutable compact binary chunk */
+        freezeChunk(level, radius) {
+          if (this.delta.length === 0) return null;
+          const items = this.delta;
+          const chunkId = this.chunks.length + 1;
+
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          let tileIdBase = Infinity;
+          for (const d of items) {
+            if (d.x < minX) minX = d.x;
+            if (d.x > maxX) maxX = d.x;
+            if (d.y < minY) minY = d.y;
+            if (d.y > maxY) maxY = d.y;
+            if (d.id < tileIdBase) tileIdBase = d.id;
+          }
+          const originX = Math.round((minX + maxX) * 0.5);
+          const originY = Math.round((minY + maxY) * 0.5);
+
+          const buffer = new ArrayBuffer(items.length * CHUNK_RECORD_BYTES);
+          const view = new DataView(buffer);
+          const idOffsets = [];
+
+          for (let i = 0; i < items.length; i++) {
+            const d = items[i];
+            const off = i * CHUNK_RECORD_BYTES;
+            const qdx = Math.max(-32767, Math.min(32767, Math.round((d.x - originX) * CHUNK_QUANT_SCALE)));
+            const qdy = Math.max(-32767, Math.min(32767, Math.round((d.y - originY) * CHUNK_QUANT_SCALE)));
+            // 3 bits yaw (0..5) | 1 bit flip | 4 bits mateSide (0..12)
+            const packedCode = (d.yaw & 0x07) | ((d.flip & 0x01) << 3) | ((d.mateSide & 0x0f) << 4);
+            // 2 bits subtype | 1 bit frozen | 5 bits seamCount
+            const flags = (d.subtypeIdx & 0x03) | 0x04 | ((Math.min(13, d.seamCount) & 0x1f) << 3);
+
+            view.setInt16(off, qdx, true);
+            view.setInt16(off + 2, qdy, true);
+            view.setUint8(off + 4, packedCode);
+            view.setUint8(off + 5, flags);
+            idOffsets.push(d.id - tileIdBase);
+            this.tileChunkMap.set(d.id, chunkId);
+          }
+
+          const bytes = new Uint8Array(buffer);
+          const chunk = Object.freeze({
+            chunkId,
+            level,
+            radius,
+            tileIdBase,
+            originX,
+            originY,
+            quantScale: CHUNK_QUANT_SCALE,
+            tileCount: items.length,
+            headerBytes: CHUNK_HEADER_BYTES,
+            payloadBytes: bytes.byteLength,
+            bytes,
+            base64: uint8ToBase64(bytes),
+            idOffsets: Object.freeze(idOffsets)
+          });
+          this.chunks.push(chunk);
+          this.delta = [];
+          return chunk;
+        }
+        decodeChunk(chunk) {
+          const view = new DataView(chunk.bytes.buffer, chunk.bytes.byteOffset, chunk.bytes.byteLength);
+          const out = [];
+          for (let i = 0; i < chunk.tileCount; i++) {
+            const off = i * CHUNK_RECORD_BYTES;
+            const dx = view.getInt16(off, true) / chunk.quantScale;
+            const dy = view.getInt16(off + 2, true) / chunk.quantScale;
+            const code = view.getUint8(off + 4);
+            const flags = view.getUint8(off + 5);
+            out.push({
+              id: chunk.tileIdBase + (chunk.idOffsets[i] ?? i),
+              x: chunk.originX + dx,
+              y: chunk.originY + dy,
+              yaw: code & 0x07,
+              flip: ((code >> 3) & 0x01) === 1,
+              mateSide: (code >> 4) & 0x0f,
+              subtype: SUBTYPE_NAMES[flags & 0x03] || 'VertexAnchorNode',
+              seamCount: (flags >> 3) & 0x1f
+            });
+          }
+          return out;
+        }
+        getTelemetry(totalTiles) {
+          let chunkBytes = 0;
+          let chunkedTiles = 0;
+          for (const c of this.chunks) {
+            chunkBytes += c.headerBytes + c.payloadBytes;
+            chunkedTiles += c.tileCount;
+          }
+          // Active delta buffer stored as compact 10-byte live staging records (unfrozen + id)
+          const deltaBytes = this.delta.length * 10;
+          const totalCompressed = Math.max(1, chunkBytes + deltaBytes);
+          const naiveBytes = totalTiles * NAIVE_BYTES_PER_TILE;
+          return {
+            chunkCount: this.chunks.length,
+            chunkedTiles,
+            deltaTiles: this.delta.length,
+            chunkBytes,
+            deltaBytes,
+            compressedBytes: chunkBytes + deltaBytes,
+            naiveBytes,
+            ratio: totalTiles > 0 ? naiveBytes / totalCompressed : 1
+          };
+        }
+        serialize() {
+          return {
+            format: 'hat-orbit-chunkstore-v1',
+            quantScale: CHUNK_QUANT_SCALE,
+            recordBytes: CHUNK_RECORD_BYTES,
+            headerBytes: CHUNK_HEADER_BYTES,
+            chunks: this.chunks.map(c => ({
+              chunkId: c.chunkId,
+              level: c.level,
+              radius: c.radius,
+              tileIdBase: c.tileIdBase,
+              originX: c.originX,
+              originY: c.originY,
+              tileCount: c.tileCount,
+              base64: c.base64
+            })),
+            delta: this.delta.map(d => ({
+              id: d.id,
+              x: +d.x.toFixed(2),
+              y: +d.y.toFixed(2),
+              yaw: d.yaw,
+              flip: d.flip,
+              mateSide: d.mateSide
+            }))
+          };
+        }
+      }
+
+      // ============================================================
+      // 5. OUTER-RING METRICS & FEATURE SCORING POLICY
+      // ============================================================
+      function computeOuterRingMetrics(geom, boundaryRadius) {
+        const dx = geom.primaryCenter.x - BOARD_CENTER.x;
+        const dy = geom.primaryCenter.y - BOARD_CENTER.y;
+        const dist = Math.hypot(dx, dy);
+        const ux = dist > 1e-6 ? dx / dist : 1;
+        const uy = dist > 1e-6 ? dy / dist : 0;
+
+        let maxProj = geom.radius;
+        for (const v of geom.vertices) {
+          const proj = (v.x - geom.primaryCenter.x) * ux + (v.y - geom.primaryCenter.y) * uy;
+          if (proj > maxProj) maxProj = proj;
+        }
+        const outerPt = { x: geom.primaryCenter.x + ux * maxProj, y: geom.primaryCenter.y + uy * maxProj };
+        const qx = outerPt.x - BOARD_CENTER.x, qy = outerPt.y - BOARD_CENTER.y;
+        const outerSqDist = qx * qx + qy * qy;
+        const rSq = boundaryRadius * boundaryRadius;
+        const nearRSq = Math.pow(Math.max(0, boundaryRadius - 24), 2);
+        return {
+          outerPt,
+          outerDist: Math.sqrt(outerSqDist),
+          outerSqDist,
+          exceedsOuterRing: outerSqDist > rSq,
+          nearOuterRing: outerSqDist >= nearRSq
+        };
+      }
+
+      const FEATURE_META = [
+        { key: 'sharedSeams', label: 'Shared Seams', desc: 'Extra neighbor edge contacts' },
+        { key: 'radialDist',  label: 'Radial Pull',  desc: 'Center-seeking distance minimization' },
+        { key: 'angularGap',  label: 'Gap Penalty',  desc: 'Narrow angular wedge avoidance' },
+        { key: 'compactness', label: 'Compactness',  desc: 'Bounding-box growth minimization' },
+        { key: 'edgeAlign',   label: 'Edge Align',   desc: 'Seam normal opposition score' },
+        { key: 'chiralFlip',  label: 'Chiral Flip',  desc: 'Reflected hat ratio preference' },
+        { key: 'ringMargin',  label: 'Ring Margin',  desc: 'Clearance from active boundary' }
+      ];
+
+      function defaultWeights() {
+        return {
+          sharedSeams: 2.20,
+          radialDist: 1.40,
+          angularGap: 0.75,
+          compactness: 0.90,
+          edgeAlign: 0.35,
+          chiralFlip: 0.15,
+          ringMargin: 0.45
+        };
+      }
+
+      function cloneWeights(w) {
+        const out = {};
+        for (const f of FEATURE_META) out[f.key] = +(w[f.key] ?? 0).toFixed(4);
+        return out;
+      }
+
+      function computeClusterBounds(tiles) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const t of tiles) {
+          const x = t.worldOrigin.x, y = t.worldOrigin.y, r = t.geom.radius;
+          if (x - r < minX) minX = x - r;
+          if (x + r > maxX) maxX = x + r;
+          if (y - r < minY) minY = y - r;
+          if (y + r > maxY) maxY = y + r;
+        }
+        return { minX, maxX, minY, maxY, span: Math.max(1, (maxX - minX) + (maxY - minY)) };
+      }
+
+      function computeCandidateFeatures(cand, allTiles, bounds, boundaryRadius) {
+        const cGeom = cand.seatedGeom;
+        const cx = cGeom.primaryCenter.x;
+        const cy = cGeom.primaryCenter.y;
+
+        // 1. sharedSeams: count extra contacting edges beyond the parent edge
+        let sharedSeams = 0;
+        for (const other of allTiles) {
+          if (other.id === cand.parentTile.id) continue;
+          const dx = cx - other.worldOrigin.x;
+          const dy = cy - other.worldOrigin.y;
+          const maxD = cGeom.radius + other.geom.radius + 8;
+          if (dx * dx + dy * dy > maxD * maxD) continue;
+          for (const ne of cGeom.edges) {
+            for (const oe of other.geom.edges) {
+              if (other.occupiedEdges.has(oe.index)) continue;
+              if (Math.hypot(ne.mid.x - oe.mid.x, ne.mid.y - oe.mid.y) < 6.8) {
+                sharedSeams++;
+              }
+            }
+          }
+        }
+
+        // 2. radialDist: normalized negative distance from center (higher = closer to center)
+        const dist = Math.hypot(cx - BOARD_CENTER.x, cy - BOARD_CENTER.y);
+        const radialDist = 1 - Math.min(1.5, dist / Math.max(1, boundaryRadius));
+
+        // 3. angularGap: detect if candidate sits snugly vs leaves a narrow void between neighbor rays
+        const candAngle = Math.atan2(cy - BOARD_CENTER.y, cx - BOARD_CENTER.x);
+        let minAngDiff = Math.PI;
+        let closeNeighborAngCount = 0;
+        for (const other of allTiles) {
+          const od = Math.hypot(other.worldOrigin.x - cx, other.worldOrigin.y - cy);
+          if (od < 165) {
+            const oa = Math.atan2(other.worldOrigin.y - BOARD_CENTER.y, other.worldOrigin.x - BOARD_CENTER.x);
+            let ad = Math.abs(oa - candAngle);
+            if (ad > Math.PI) ad = 2 * Math.PI - ad;
+            if (ad < minAngDiff) minAngDiff = ad;
+            if (ad < 0.55) closeNeighborAngCount++;
+          }
+        }
+        const angularGap = closeNeighborAngCount >= 2 ? 0.6 : (minAngDiff > 0.35 && minAngDiff < 0.9 ? -0.45 : 0.0);
+
+        // 4. compactness: negative bounding-box growth
+        const nMinX = Math.min(bounds.minX, cx - cGeom.radius);
+        const nMaxX = Math.max(bounds.maxX, cx + cGeom.radius);
+        const nMinY = Math.min(bounds.minY, cy - cGeom.radius);
+        const nMaxY = Math.max(bounds.maxY, cy + cGeom.radius);
+        const growth = ((nMaxX - nMinX) + (nMaxY - nMinY) - bounds.span) / (TILE_SCALE * 6);
+        const compactness = -Math.max(0, growth);
+
+        // 5. edgeAlign: opposition dot product normalized (1 = perfect -1.0 opposition)
+        const edgeAlign = Math.max(0, Math.min(1, (-cand.ndot - 0.85) / 0.15));
+
+        // 6. chiralFlip: 1 if reflected, 0 otherwise
+        const chiralFlip = cand.childFlip ? 1 : 0;
+
+        // 7. ringMargin: distance from active ring edge normalized
+        const ringMargin = Math.max(0, (boundaryRadius - cand.ringMetrics.outerDist) / Math.max(1, boundaryRadius));
+
+        return { sharedSeams, radialDist, angularGap, compactness, edgeAlign, chiralFlip, ringMargin };
+      }
+
+      function scoreCandidate(cand, weights, allTiles, bounds, boundaryRadius) {
+        const f = computeCandidateFeatures(cand, allTiles, bounds, boundaryRadius);
+        return (
+          f.sharedSeams * weights.sharedSeams +
+          f.radialDist  * weights.radialDist +
+          f.angularGap  * weights.angularGap +
+          f.compactness * weights.compactness +
+          f.edgeAlign   * weights.edgeAlign +
+          f.chiralFlip  * weights.chiralFlip +
+          f.ringMargin  * weights.ringMargin
+        );
+      }
+
+      function pickBestCandidateIndex(candidates, weights, allTiles, boundaryRadius, opts = {}) {
+        if (candidates.length === 0) return -1;
+        const bounds = computeClusterBounds(allTiles);
+        const temperature = opts.temperature || 0;
+        const epsilon = opts.epsilon || 0;
+        const rng = opts.rng || Math.random;
+
+        const scored = new Array(candidates.length);
+        let bestIdx = 0;
+        let bestScore = -Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+          const s = scoreCandidate(candidates[i], weights, allTiles, bounds, boundaryRadius);
+          scored[i] = { idx: i, score: s };
+          if (s > bestScore) { bestScore = s; bestIdx = i; }
+        }
+
+        if (temperature <= 0.01 && epsilon <= 0) return bestIdx;
+
+        // Sort top candidates for focused exploration
+        scored.sort((a, b) => b.score - a.score);
+        if (epsilon > 0 && rng() < epsilon) {
+          const pool = Math.min(6, scored.length);
+          return scored[Math.floor(rng() * pool)].idx;
+        }
+        if (temperature > 0.01) {
+          const k = Math.min(12, scored.length);
+          const maxS = scored[0].score;
+          const exps = new Array(k);
+          let sumExp = 0;
+          for (let i = 0; i < k; i++) {
+            const e = Math.exp((scored[i].score - maxS) / temperature);
+            exps[i] = e;
+            sumExp += e;
+          }
+          let r = rng() * sumExp;
+          for (let i = 0; i < k; i++) {
+            r -= exps[i];
+            if (r <= 0) return scored[i].idx;
+          }
+          return scored[k - 1].idx;
+        }
+        return bestIdx;
+      }
+
+      // ============================================================
+      // 6. TOKEN CONSTRUCTORS
+      // ============================================================
+      function createSideToken(parentTile, edge) {
+        return { kind: TOKEN_KIND.SIDE, sideKey: `${parentTile.id}:${edge.index}`, pieceId: parentTile.id, edgeIndex: edge.index, parentTile, edge };
+      }
+      function createPlacementToken(sideKey, payload) {
+        return { kind: TOKEN_KIND.FIT, sideKey, ...payload };
+      }
+      function createRejectionToken(sideKey, reason, detail) {
+        return { kind: TOKEN_KIND.REJECT, sideKey, reason, detail };
+      }
+      function emptyRejectionCounts() {
+        return {
+          [REJECT_REASON.OVERLAP]: 0,
+          [REJECT_REASON.SWEEP]: 0,
+          [REJECT_REASON.SEAM_ERR]: 0,
+          [REJECT_REASON.INWARD]: 0,
+          [REJECT_REASON.LENGTH]: 0,
+          [REJECT_REASON.RING_BREACH]: 0
+        };
+      }
+
+      // ============================================================
+      // 7. HEADLESS SELF-PLAY SIMULATION (EXACT GEOMETRY & RULES)
+      // ============================================================
+      function runHeadlessEpisode(weights, expansionThresholdPct, opts = {}) {
+        const maxTiles = opts.maxTiles || 42;
+        const maxLevels = opts.maxLevels || 3;
+        const nodeSet = new HatNodeSet();
+        const resolver = new PatternSeamResolver();
+        let nextTileId = 1;
+        let level = 1;
+        let boundaryRadius = INITIAL_BOUNDARY_RADIUS;
+        let bestDensityInRun = 0;
+        let expansionLog = [{ level: 1, radius: boundaryRadius, thresholdPct: expansionThresholdPct }];
+
+        const addTile = (yaw, flip, origin, subtype, mateSide) => {
+          const id = nextTileId++;
+          const geom = computeTileGeometry(yaw, flip, origin);
+          const tile = {
+            id,
+            globalYaw: yaw,
+            globalFlipped: flip,
+            mateSide: mateSide || 0,
+            worldOrigin: { x: origin.x, y: origin.y },
+            geom,
+            occupiedEdges: new Set(),
+            subtype: subtype || 'VertexAnchorNode',
+            ringMetrics: computeOuterRingMetrics(geom, boundaryRadius)
+          };
+          nodeSet.add(tile);
+          return tile;
+        };
+
+        const opening = rollOpeningState(opts.randomOpening !== false, opts.seedStr || '');
+        const temperature = typeof opts.temperature === 'number' ? opts.temperature : 0.35;
+        const epsilon = Math.min(0.15, temperature * 0.12);
+        addTile(opening.rootYaw, opening.rootFlip, opening.rootOrigin, 'VertexAnchorNode', 0);
+
+        const gatherCandidates = () => {
+          const allTiles = nodeSet.listAll();
+          const openSides = nodeSet.filterSides(s => !s.occupied);
+          const valid = [];
+          for (const s of openSides) {
+            const variants = resolver.solveVariantsForSide(s.tile, s.edge, allTiles, 3);
+            for (const v of variants) {
+              const rayProbe = evaluateNormalCutRayFace(s.tile, s.edge, v.seatedGeom, allTiles, false);
+              if (rayProbe.occluded) continue;
+              const ringMetrics = computeOuterRingMetrics(v.seatedGeom, boundaryRadius);
+              if (ringMetrics.exceedsOuterRing) continue;
+              valid.push({
+                pieceId: s.tile.id,
+                edgeIndex: s.edge.index,
+                parentTile: s.tile,
+                edge: s.edge,
+                ringMetrics,
+                ...v
+              });
+            }
+          }
+          return valid;
+        };
+
+        let steps = 0;
+        while (steps < maxTiles) {
+          const allTiles = nodeSet.listAll();
+          const totalArea = allTiles.length * HAT_AREA;
+          const ringArea = Math.PI * boundaryRadius * boundaryRadius;
+          const fillPct = (totalArea / ringArea) * 100;
+          if (fillPct > bestDensityInRun) bestDensityInRun = fillPct;
+
+          const cands = gatherCandidates();
+          if (cands.length === 0) {
+            // If stalled but reasonably full and levels remain, expand ring
+            if (level < maxLevels && fillPct >= expansionThresholdPct * 0.55) {
+              level++;
+              boundaryRadius += RING_EXPANSION_STEP;
+              expansionLog.push({ level, radius: boundaryRadius, thresholdPct: expansionThresholdPct });
+              continue;
+            }
+            break;
+          }
+
+          const bestIdx = pickBestCandidateIndex(cands, weights, allTiles, boundaryRadius, { temperature, epsilon, rng: opening.rng });
+          const chosen = cands[bestIdx];
+          if (!chosen) break;
+
+          const subtype = inferNextNodeSubtype(allTiles.length, chosen.edgeIndex, chosen.parentTile);
+          const newTile = addTile(chosen.childYaw, chosen.childFlip, chosen.seatTarget, subtype, chosen.mateSide);
+          const seamTuple = new SeamTuple(chosen.label, chosen.parentTile.id, newTile.id, chosen.edgeIndex, chosen.mateSide);
+          nodeSet.linkSeam(chosen.parentTile, newTile, chosen.edgeIndex, chosen.mateSide, seamTuple, resolver);
+
+          for (const other of allTiles) {
+            if (other.id === chosen.parentTile.id) continue;
+            if (!geomBroadphaseCouldOverlap(newTile.geom, other.geom)) continue;
+            for (const ne of newTile.geom.edges) {
+              if (newTile.occupiedEdges.has(ne.index)) continue;
+              for (const oe of other.geom.edges) {
+                if (other.occupiedEdges.has(oe.index)) continue;
+                if (Math.hypot(ne.mid.x - oe.mid.x, ne.mid.y - oe.mid.y) < 6.2) {
+                  nodeSet.linkSeam(other, newTile, oe.index, ne.index, null, resolver);
+                }
+              }
+            }
+          }
+
+          steps++;
+          const newTileCount = nodeSet.listAll().length;
+          const newFillPct = ((newTileCount * HAT_AREA) / (Math.PI * boundaryRadius * boundaryRadius)) * 100;
+          if (newFillPct > bestDensityInRun) bestDensityInRun = newFillPct;
+
+          if (newFillPct >= expansionThresholdPct && level < maxLevels) {
+            level++;
+            boundaryRadius += RING_EXPANSION_STEP;
+            expansionLog.push({ level, radius: boundaryRadius, thresholdPct: expansionThresholdPct });
+          }
+        }
+
+        const finalTiles = nodeSet.listAll().length;
+        const finalArea = finalTiles * HAT_AREA;
+        const finalFillPct = (finalArea / (Math.PI * boundaryRadius * boundaryRadius)) * 100;
+        // Fitness rewards both achieved peak circular coverage, final level reached, and total packed area
+        const fitness = bestDensityInRun * 0.75 + finalFillPct * 0.5 + (level - 1) * 14 + finalTiles * 0.45;
+        return {
+          tiles: finalTiles,
+          area: finalArea,
+          level,
+          boundaryRadius,
+          finalFillPct,
+          bestDensityInRun,
+          fitness,
+          expansionLog,
+          opening: {
+            seed: opening.seed,
+            rootYaw: opening.rootYaw,
+            rootFlip: opening.rootFlip,
+            rootOrigin: opening.rootOrigin,
+            colorPhaseOffset: opening.colorPhaseOffset
+          }
+        };
+      }
+
+      // ============================================================
+      // 8. GAME STATE & RENDERING
+      // ============================================================
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+      const calloutLayer = document.getElementById('calloutLayer');
+
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+
+      const state = {
+        nextTileId: 1,
+        activeTileId: 1,
+        nextQueuedId: 2,
+        holdQueuedId: null,
+        nodeSet: new HatNodeSet(),
+        resolver: new PatternSeamResolver(),
+        chunkStore: new ChunkStore(),
+        candidates: [],
+        selectedIdx: 0,
+        rejectCounts: emptyRejectionCounts(),
+        openSeamCount: 13,
+        progress: 0,
+        level: 1,
+        boundaryRadius: INITIAL_BOUNDARY_RADIUS,
+        expansionThresholdPct: 42,
+        expansionSchedule: [{ level: 1, radius: INITIAL_BOUNDARY_RADIUS, thresholdPct: 42, tilesAtStart: 1 }],
+        peakCoveragePct: 0,
+        bestEpisodeCoveragePct: 0,
+        bestEpisodeArea: HAT_AREA,
+        bestEpisodeLevel: 1,
+        breachWarning: false,
+        gameOver: false,
+        idBufferView: false,
+        hoveredTileId: null,
+        particles: [],
+        cam: { x: 0, y: 0, zoom: 1.0 },
+        lastTime: 0,
+        watchMode: false,
+        watchSpeed: 4,
+        watchTimer: 0,
+        randomOpening: true,
+        policyTemperature: 0.35,
+        opening: rollOpeningState(true, '')
+      };
+
+      // Trainer State (Elitist Evolutionary Strategy / CEM)
+      const trainer = {
+        running: false,
+        autoMode: false,
+        episodes: 0,
+        generation: 0,
+        popSize: 6,
+        evalIdx: 0,
+        batchRemaining: 0,
+        population: [],
+        meanWeights: defaultWeights(),
+        stdWeights: {
+          sharedSeams: 0.9, radialDist: 0.7, angularGap: 0.6,
+          compactness: 0.6, edgeAlign: 0.4, chiralFlip: 0.4, ringMargin: 0.5
+        },
+        bestWeights: defaultWeights(),
+        bestFitness: -Infinity,
+        bestCovPct: 0,
+        bestArea: 0,
+        bestLevel: 1,
+        history: [] // { ep, cov, bestCov, level, area }
+      };
+
+      function gaussianRandom() {
+        let u = 0, v = 0;
+        while (u === 0) u = Math.random();
+        while (v === 0) v = Math.random();
+        return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+      }
+
+      function sampleWeights(mean, std) {
+        const w = {};
+        for (const f of FEATURE_META) {
+          const val = mean[f.key] + gaussianRandom() * std[f.key];
+          w[f.key] = Math.max(-4.5, Math.min(5.5, +val.toFixed(4)));
+        }
+        return w;
+      }
+
+      function createTile(tileId, globalYaw, globalFlipped, worldOrigin, subtype, mateSide) {
+        const geom = computeTileGeometry(globalYaw, globalFlipped, worldOrigin);
+        const visual = tileColorForId(tileId);
+        const tile = {
+          id: tileId,
+          visual,
+          globalYaw,
+          globalFlipped,
+          mateSide: mateSide || 0,
+          worldOrigin: { x: worldOrigin.x, y: worldOrigin.y },
+          geom,
+          occupiedEdges: new Set(),
+          subtype: subtype || 'VertexAnchorNode',
+          ringMetrics: computeOuterRingMetrics(geom, state.boundaryRadius)
+        };
+        state.nodeSet.add(tile);
+        state.chunkStore.pushDelta(tile);
+        return tile;
+      }
+
+      function collectOpenSides() {
+        const allTiles = state.nodeSet.listAll();
+        const openSides = state.nodeSet.filterSides(s => !s.occupied);
+        state.openSeamCount = openSides.length;
+        const valid = [];
+        const rejects = emptyRejectionCounts();
+
+        for (const s of openSides) {
+          const sideToken = createSideToken(s.tile, s.edge);
+          const variants = state.resolver.solveVariantsForSide(s.tile, s.edge, allTiles, 4);
+
+          if (variants.length === 0) {
+            rejects[REJECT_REASON.OVERLAP]++;
+            createRejectionToken(sideToken.sideKey, REJECT_REASON.OVERLAP, 'No non-overlapping pattern rotation');
+            continue;
+          }
+
+          let acceptedForSide = 0;
+          for (const v of variants) {
+            const rayProbe = evaluateNormalCutRayFace(s.tile, s.edge, v.seatedGeom, allTiles, true);
+            if (rayProbe.occluded) {
+              rejects[REJECT_REASON.SWEEP]++;
+              createRejectionToken(sideToken.sideKey, REJECT_REASON.SWEEP, 'Face occluded by other cluster tiles');
+              continue;
+            }
+
+            const ringMetrics = computeOuterRingMetrics(v.seatedGeom, state.boundaryRadius);
+            if (ringMetrics.exceedsOuterRing) {
+              rejects[REJECT_REASON.RING_BREACH]++;
+              createRejectionToken(sideToken.sideKey, REJECT_REASON.RING_BREACH, 'Exceeds outer ring');
+              continue;
+            }
+
+            const launchStart = {
+              x: s.edge.mid.x + s.edge.normal.x * LAUNCH_RAY_MAGNITUDE,
+              y: s.edge.mid.y + s.edge.normal.y * LAUNCH_RAY_MAGNITUDE
+            };
+
+            valid.push(createPlacementToken(sideToken.sideKey, {
+              pieceId: s.tile.id,
+              edgeIndex: s.edge.index,
+              parentTile: s.tile,
+              edge: s.edge,
+              launchStart,
+              rayProbe,
+              ringMetrics,
+              ...v
+            }));
+            acceptedForSide++;
+          }
+
+          if (acceptedForSide === 0) rejects[REJECT_REASON.INWARD]++;
+        }
+
+        const sideKeys = [];
+        const sideKeySet = new Set();
+        const sideCounts = new Map();
+        valid.sort((a, b) => (a.pieceId - b.pieceId) || (a.edgeIndex - b.edgeIndex));
+        for (const c of valid) {
+          if (!sideKeySet.has(c.sideKey)) { sideKeySet.add(c.sideKey); sideKeys.push(c.sideKey); }
+          sideCounts.set(c.sideKey, (sideCounts.get(c.sideKey) || 0) + 1);
+        }
+        const sideSeen = new Map();
+        for (const c of valid) {
+          const k = (sideSeen.get(c.sideKey) || 0) + 1;
+          sideSeen.set(c.sideKey, k);
+          c.varNum = k;
+          c.varTotal = sideCounts.get(c.sideKey);
+          c.sideNum = sideKeys.indexOf(c.sideKey) + 1;
+          c.sideTotal = sideKeys.length;
+        }
+
+        state.candidates = valid;
+        state.rejectCounts = rejects;
+        if (state.selectedIdx >= valid.length) state.selectedIdx = Math.max(0, valid.length - 1);
+        updateTokenDebugHud();
+      }
+
+      function spawnBurst(x, y, color, count = 16) {
+        for (let i = 0; i < count; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 35 + Math.random() * 125;
+          state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.45 + Math.random() * 0.4, maxLife: 0.85, r: 2.2 + Math.random() * 3.0, color });
+        }
+      }
+
+      function spawnCallout(title, subtitle, color) {
+        const el = document.createElement('div');
+        el.className = 'combo-callout text-center';
+        el.innerHTML = `<div class="text-xl sm:text-3xl font-extrabold tracking-tight" style="color:${color}">${title}</div><div class="text-xs sm:text-sm font-mono font-bold text-white/90 mt-0.5">${subtitle}</div>`;
+        calloutLayer.appendChild(el);
+        setTimeout(() => el.remove(), 1700);
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+      }
+
+      function getCurrentFillPct() {
+        const tiles = state.nodeSet.listAll().length;
+        const area = tiles * HAT_AREA;
+        const ringArea = Math.PI * state.boundaryRadius * state.boundaryRadius;
+        return (area / ringArea) * 100;
+      }
+
+      function checkExpansionThreshold(forceIfSaturated = false) {
+        const fillPct = getCurrentFillPct();
+        if (fillPct > state.peakCoveragePct) state.peakCoveragePct = fillPct;
+        if (fillPct > state.bestEpisodeCoveragePct) state.bestEpisodeCoveragePct = fillPct;
+        const totalArea = state.nodeSet.listAll().length * HAT_AREA;
+        if (totalArea > state.bestEpisodeArea) state.bestEpisodeArea = totalArea;
+        if (state.level > state.bestEpisodeLevel) state.bestEpisodeLevel = state.level;
+
+        const shouldExpand = fillPct >= state.expansionThresholdPct || (forceIfSaturated && fillPct >= state.expansionThresholdPct * 0.55);
+        if (!shouldExpand) return false;
+
+        const oldR = state.boundaryRadius;
+        const frozen = state.chunkStore.freezeChunk(state.level, oldR);
+        state.level++;
+        state.boundaryRadius += RING_EXPANSION_STEP;
+        state.expansionSchedule.push({
+          level: state.level,
+          radius: state.boundaryRadius,
+          thresholdPct: state.expansionThresholdPct,
+          tilesAtStart: state.nodeSet.listAll().length
+        });
+
+        // Update ring metrics for all existing tiles against new radius
+        for (const t of state.nodeSet.listAll()) {
+          t.ringMetrics = computeOuterRingMetrics(t.geom, state.boundaryRadius);
+        }
+        state.breachWarning = false;
+        spawnCallout(
+          `LEVEL ${state.level} • EXPANDED`,
+          `R ${oldR}→${state.boundaryRadius} • Chunk #${frozen ? frozen.chunkId : '-'} (${frozen ? frozen.tileCount : 0} tiles)`,
+          '#38bdf8'
+        );
+        return true;
+      }
+
+      function triggerGameOver(reasonTitle, reasonDesc) {
+        state.gameOver = true;
+        state.watchMode = false;
+        const tiles = state.nodeSet.listAll().length;
+        const area = tiles * HAT_AREA;
+        const fill = getCurrentFillPct();
+        document.getElementById('goTitle').textContent = reasonTitle;
+        document.getElementById('goDesc').textContent = reasonDesc;
+        document.getElementById('goArea').textContent = `${(area / 1000).toFixed(1)}k`;
+        document.getElementById('goFill').textContent = `${fill.toFixed(1)}%`;
+        document.getElementById('goTiles').textContent = String(tiles);
+        document.getElementById('goLevel').textContent = String(state.level);
+        document.getElementById('gameOverModal').classList.remove('hidden');
+        updateTrainerUI();
+      }
+
+      function lockPiece() {
+        if (state.gameOver) return;
+        if (state.candidates.length === 0) {
+          if (checkExpansionThreshold(true)) {
+            collectOpenSides();
+            updateHud();
+            return;
+          }
+          triggerGameOver('Ring Deadlock', 'No valid non-overlapping hat placements remain inside the active circular boundary.');
+          return;
+        }
+
+        const cand = state.candidates[state.selectedIdx];
+        if (!cand) return;
+
+        for (const t of state.nodeSet.listAll()) {
+          if (!geomBroadphaseCouldOverlap(cand.seatedGeom, t.geom)) continue;
+          if (polygonsOverlap(cand.seatedGeom.vertices, t.geom.vertices, 1.2)) return;
+        }
+
+        const placedId = state.activeTileId;
+        const subtype = inferNextNodeSubtype(state.nodeSet.listAll().length, cand.edgeIndex, cand.parentTile);
+        const newTile = createTile(placedId, cand.childYaw, cand.childFlip, cand.seatTarget, subtype, cand.mateSide);
+        const seamTuple = new SeamTuple(cand.label, cand.parentTile.id, newTile.id, cand.edgeIndex, cand.mateSide);
+        state.nodeSet.linkSeam(cand.parentTile, newTile, cand.edgeIndex, cand.mateSide, seamTuple, state.resolver);
+
+        for (const other of state.nodeSet.listAll()) {
+          if (other.id === newTile.id || other.id === cand.parentTile.id) continue;
+          if (!geomBroadphaseCouldOverlap(newTile.geom, other.geom)) continue;
+          for (const ne of newTile.geom.edges) {
+            if (newTile.occupiedEdges.has(ne.index)) continue;
+            for (const oe of other.geom.edges) {
+              if (other.occupiedEdges.has(oe.index)) continue;
+              if (Math.hypot(ne.mid.x - oe.mid.x, ne.mid.y - oe.mid.y) < 6.2) {
+                state.nodeSet.linkSeam(other, newTile, oe.index, ne.index, null, state.resolver);
+              }
+            }
+          }
+        }
+
+        spawnBurst(newTile.worldOrigin.x, newTile.worldOrigin.y, newTile.visual.light, 12);
+
+        // Unique per-tile coloring — NO combo clearing / deletion ever!
+        state.breachWarning = state.nodeSet.listAll().some(t => t.ringMetrics.nearOuterRing);
+
+        // Check expansion threshold before queuing next piece
+        checkExpansionThreshold(false);
+
+        // Advance unique Tile-ID queue
+        state.activeTileId = state.nextQueuedId;
+        state.nextTileId = Math.max(state.nextTileId + 1, state.nextQueuedId + 1);
+        state.nextQueuedId = state.nextTileId;
+        state.progress = 0;
+
+        collectOpenSides();
+        if (state.candidates.length === 0) {
+          if (checkExpansionThreshold(true)) {
+            collectOpenSides();
+          } else {
+            triggerGameOver('Orbit Saturated', 'Active circular ring reached maximum packable placement capacity without further valid fits.');
+          }
+        }
+
+        renderPreviews();
+        updateHud();
+      }
+
+      function stepInward() {
+        if (state.gameOver) return;
+        state.progress = Math.min(1, state.progress + 0.28);
+        if (state.progress >= 1) lockPiece();
+      }
+
+      function swapHold() {
+        if (state.gameOver) return;
+        if (state.holdQueuedId === null) {
+          state.holdQueuedId = state.activeTileId;
+          state.activeTileId = state.nextQueuedId;
+          state.nextTileId++;
+          state.nextQueuedId = state.nextTileId;
+        } else {
+          const tmp = state.activeTileId;
+          state.activeTileId = state.holdQueuedId;
+          state.holdQueuedId = tmp;
+        }
+        state.progress = 0;
+        renderPreviews();
+        updateHud();
+      }
+
+      function resetGame() {
+        state.watchMode = false;
+        state.nextTileId = 3;
+        state.activeTileId = 2;
+        state.nextQueuedId = 3;
+        state.holdQueuedId = null;
+        state.nodeSet = new HatNodeSet();
+        state.resolver = new PatternSeamResolver();
+        state.chunkStore.reset();
+        state.candidates = [];
+        state.selectedIdx = 0;
+        state.rejectCounts = emptyRejectionCounts();
+        state.progress = 0;
+        state.level = 1;
+        state.boundaryRadius = INITIAL_BOUNDARY_RADIUS;
+        state.expansionSchedule = [{ level: 1, radius: INITIAL_BOUNDARY_RADIUS, thresholdPct: state.expansionThresholdPct, tilesAtStart: 1 }];
+        state.peakCoveragePct = 0;
+        state.breachWarning = false;
+        state.gameOver = false;
+        state.particles = [];
+
+        const seedEl = document.getElementById('seedInput');
+        state.opening = rollOpeningState(state.randomOpening, seedEl ? seedEl.value : '');
+
+        document.getElementById('gameOverModal').classList.add('hidden');
+        createTile(1, state.opening.rootYaw, state.opening.rootFlip, state.opening.rootOrigin, 'VertexAnchorNode', 0);
+        collectOpenSides();
+        renderPreviews();
+        updateHud();
+        updateTrainerUI();
+      }
+
+      function dispatchAction(actionToken) {
+        switch (actionToken.type) {
+          case ACTION_TYPE.PREV_SIDE:
+            if (state.candidates.length > 0) {
+              state.selectedIdx = (state.selectedIdx - 1 + state.candidates.length) % state.candidates.length;
+              state.progress = 0;
+              updateTokenDebugHud();
+              updateHud();
+            }
+            break;
+          case ACTION_TYPE.NEXT_SIDE:
+            if (state.candidates.length > 0) {
+              state.selectedIdx = (state.selectedIdx + 1) % state.candidates.length;
+              state.progress = 0;
+              updateTokenDebugHud();
+              updateHud();
+            }
+            break;
+          case ACTION_TYPE.STEP_INWARD: stepInward(); break;
+          case ACTION_TYPE.SWAP_HOLD: swapHold(); break;
+          case ACTION_TYPE.LOCK: lockPiece(); break;
+          case ACTION_TYPE.RESET: resetGame(); break;
+        }
+      }
+
+      // ============================================================
+      // 9. AGENT TRAINER LOOP (NON-BLOCKING CEM / ELITIST ES)
+      // ============================================================
+      function ensurePopulation() {
+        if (trainer.population.length === 0) {
+          trainer.population = [];
+          // Elitism: slot 0 is always current bestWeights
+          trainer.population.push({ weights: cloneWeights(trainer.bestWeights), result: null });
+          for (let i = 1; i < trainer.popSize; i++) {
+            trainer.population.push({
+              weights: sampleWeights(trainer.meanWeights, trainer.stdWeights),
+              result: null
+            });
+          }
+          trainer.evalIdx = 0;
+        }
+      }
+
+      function finishGenerationAndUpdateCEM() {
+        const sorted = trainer.population.slice().sort((a, b) => (b.result?.fitness ?? -Infinity) - (a.result?.fitness ?? -Infinity));
+        const eliteCount = Math.max(2, Math.floor(sorted.length * 0.4));
+        const elites = sorted.slice(0, eliteCount);
+
+        // Update mean & std smoothly (Cross-Entropy Method with elitist retention)
+        const lr = 0.55;
+        for (const f of FEATURE_META) {
+          const k = f.key;
+          let sum = 0;
+          for (const e of elites) sum += e.weights[k];
+          const eMean = sum / elites.length;
+          let varSum = 0;
+          for (const e of elites) {
+            const d = e.weights[k] - eMean;
+            varSum += d * d;
+          }
+          const eStd = Math.sqrt(varSum / elites.length);
+          trainer.meanWeights[k] = trainer.meanWeights[k] * (1 - lr) + eMean * lr;
+          trainer.stdWeights[k] = Math.max(0.12, Math.min(1.1, trainer.stdWeights[k] * 0.72 + eStd * 0.28));
+        }
+
+        trainer.generation++;
+        trainer.population = [];
+        trainer.evalIdx = 0;
+      }
+
+      function runOneTrainerStep() {
+        ensurePopulation();
+        const individual = trainer.population[trainer.evalIdx];
+        const res = runHeadlessEpisode(individual.weights, state.expansionThresholdPct, {
+          maxTiles: 38,
+          maxLevels: 3,
+          randomOpening: state.randomOpening,
+          temperature: state.policyTemperature
+        });
+        individual.result = res;
+        trainer.episodes++;
+        trainer.evalIdx++;
+
+        if (res.fitness > trainer.bestFitness) {
+          trainer.bestFitness = res.fitness;
+          trainer.bestWeights = cloneWeights(individual.weights);
+        }
+        if (res.bestDensityInRun > trainer.bestCovPct) {
+          trainer.bestCovPct = res.bestDensityInRun;
+          if (res.bestDensityInRun > state.bestEpisodeCoveragePct) state.bestEpisodeCoveragePct = res.bestDensityInRun;
+        }
+        if (res.area > trainer.bestArea) {
+          trainer.bestArea = res.area;
+          if (res.area > state.bestEpisodeArea) state.bestEpisodeArea = res.area;
+        }
+        if (res.level > trainer.bestLevel) {
+          trainer.bestLevel = res.level;
+          if (res.level > state.bestEpisodeLevel) state.bestEpisodeLevel = res.level;
+        }
+
+        trainer.history.push({
+          ep: trainer.episodes,
+          cov: res.bestDensityInRun,
+          bestCov: trainer.bestCovPct,
+          level: res.level,
+          area: res.area
+        });
+        if (trainer.history.length > 120) trainer.history.shift();
+
+        if (trainer.evalIdx >= trainer.population.length) {
+          finishGenerationAndUpdateCEM();
+        }
+      }
+
+      function trainerPump() {
+        if (!trainer.running) return;
+        // Run 1 headless episode per frame slice to guarantee 60fps UI responsiveness
+        runOneTrainerStep();
+        if (!trainer.autoMode) {
+          trainer.batchRemaining--;
+          if (trainer.batchRemaining <= 0) {
+            trainer.running = false;
+            document.getElementById('trStatusLine').textContent = `Done — Trained ${trainer.episodes} ep (Best ${trainer.bestCovPct.toFixed(1)}%)`;
+            updateTrainerUI();
+            updateHud();
+            return;
+          }
+        }
+        document.getElementById('trStatusLine').textContent = `Gen ${trainer.generation + 1} • Ep ${trainer.episodes} • Eval ${trainer.evalIdx + 1}/${trainer.popSize}`;
+        updateTrainerUI();
+        updateHud();
+        requestAnimationFrame(trainerPump);
+      }
+
+      function startBatchTraining(count) {
+        state.watchMode = false;
+        trainer.autoMode = false;
+        trainer.batchRemaining = count;
+        if (!trainer.running) {
+          trainer.running = true;
+          updateTrainerUI();
+          requestAnimationFrame(trainerPump);
+        }
+      }
+
+      function startAutoTraining() {
+        state.watchMode = false;
+        trainer.autoMode = true;
+        if (!trainer.running) {
+          trainer.running = true;
+          updateTrainerUI();
+          requestAnimationFrame(trainerPump);
+        }
+      }
+
+      function stopAllAgent() {
+        trainer.running = false;
+        trainer.autoMode = false;
+        state.watchMode = false;
+        document.getElementById('trStatusLine').textContent = `Stopped — Best ${trainer.bestCovPct.toFixed(1)}% @ Lv ${trainer.bestLevel}`;
+        updateTrainerUI();
+      }
+
+      function startWatchBest() {
+        trainer.running = false;
+        trainer.autoMode = false;
+        resetGame();
+        state.watchMode = true;
+        state.watchTimer = 0;
+        document.getElementById('trStatusLine').textContent = `Watching best policy (${state.watchSpeed}x)...`;
+        updateTrainerUI();
+      }
+
+      // ============================================================
+      // 10. HUD, SPARKLINE, WEIGHTS & PREVIEWS
+      // ============================================================
+      function drawMiniHat(canvasEl, tileId) {
+        const c = canvasEl.getContext('2d');
+        c.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        if (tileId === null || tileId === undefined) return;
+        const vis = tileColorForId(tileId);
+        const cx = canvasEl.width / 2, cy = canvasEl.height / 2, scale = 5.2;
+        c.beginPath();
+        HAT_BASE.localVertices.forEach((v, i) => {
+          const x = cx + v.x * scale, y = cy + v.y * scale;
+          if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+        });
+        c.closePath();
+        c.fillStyle = state.idBufferView ? vis.pick.css : vis.color;
+        c.fill();
+        c.lineWidth = 1.5;
+        c.strokeStyle = state.idBufferView ? 'rgba(255,255,255,0.75)' : vis.light;
+        c.stroke();
+      }
+
+      function renderPreviews() {
+        drawMiniHat(document.getElementById('holdPreview'), state.holdQueuedId);
+        drawMiniHat(document.getElementById('nextPreview'), state.nextQueuedId);
+        document.getElementById('holdLabel').textContent = state.holdQueuedId !== null ? `#${state.holdQueuedId}` : 'Empty';
+        document.getElementById('nextLabel').textContent = `#${state.nextQueuedId}`;
+      }
+
+      function formatBytes(b) {
+        if (b >= 1024) return `${(b / 1024).toFixed(2)}KB`;
+        return `${b}B`;
+      }
+
+      function updateTokenDebugHud() {
+        const cand = state.candidates[state.selectedIdx];
+        const totalTiles = state.nodeSet.listAll().length;
+        const tel = state.chunkStore.getTelemetry(totalTiles);
+        document.getElementById('tokValidCount').textContent = String(state.candidates.length);
+        document.getElementById('tokNodeCount').textContent = String(totalTiles);
+        document.getElementById('tokClusterCount').textContent = String(state.nodeSet.getSplitClusters().length);
+        document.getElementById('tokModeType').textContent = cand ? cand.parentTile.subtype : '—';
+        document.getElementById('tokRejOverlap').textContent = String(state.rejectCounts[REJECT_REASON.OVERLAP]);
+        document.getElementById('tokRejSweep').textContent = String(state.rejectCounts[REJECT_REASON.SWEEP]);
+        document.getElementById('tokRejSeam').textContent = String(state.rejectCounts[REJECT_REASON.SEAM_ERR]);
+        document.getElementById('tokRejInward').textContent = String(state.rejectCounts[REJECT_REASON.INWARD]);
+        document.getElementById('tokRejLength').textContent = String(state.rejectCounts[REJECT_REASON.LENGTH]);
+        document.getElementById('tokRejRing').textContent = String(state.rejectCounts[REJECT_REASON.RING_BREACH]);
+        document.getElementById('tokChunkBytes').textContent = formatBytes(tel.chunkBytes);
+        document.getElementById('tokDeltaBytes').textContent = formatBytes(tel.deltaBytes);
+        document.getElementById('tokNaiveBytes').textContent = formatBytes(tel.naiveBytes);
+        if (state.opening) {
+          document.getElementById('tokOpenSeed').textContent = state.opening.seed;
+          document.getElementById('tokOpenPose').textContent = `Y${state.opening.rootYaw}${state.opening.rootFlip ? 'F' : 'N'} (${Math.round(state.opening.rootOrigin.x)},${Math.round(state.opening.rootOrigin.y)})`;
+          document.getElementById('tokOpenHue').textContent = `+${Math.round(state.opening.colorPhaseOffset)}°`;
+        }
+      }
+
+      function updateHud() {
+        const tiles = state.nodeSet.listAll().length;
+        const area = tiles * HAT_AREA;
+        const fillPct = getCurrentFillPct();
+        const tel = state.chunkStore.getTelemetry(tiles);
+
+        document.getElementById('hudLevel').textContent = String(state.level);
+        document.getElementById('hudArea').textContent = area >= 10000 ? `${(area / 1000).toFixed(1)}k` : `${Math.round(area)}`;
+        document.getElementById('hudFillPct').textContent = `${fillPct.toFixed(1)}%`;
+        document.getElementById('hudFillBar').style.width = `${Math.min(100, fillPct)}%`;
+        document.getElementById('hudThreshTick').style.left = `${Math.min(98, state.expansionThresholdPct)}%`;
+        document.getElementById('hudTiles').textContent = String(tiles);
+        document.getElementById('hudSeams').textContent = String(state.openSeamCount);
+        document.getElementById('hudBestCov').textContent = `${state.bestEpisodeCoveragePct.toFixed(1)}%`;
+
+        document.getElementById('hudNaiveBytes').textContent = formatBytes(tel.naiveBytes);
+        document.getElementById('hudCompBytes').textContent = formatBytes(tel.compressedBytes);
+        document.getElementById('hudCompRatio').textContent = `${tel.ratio.toFixed(1)}x`;
+        document.getElementById('hudChunkCount').textContent = String(tel.chunkCount);
+        document.getElementById('hudDeltaCount').textContent = String(tel.deltaTiles);
+
+        const cand = state.candidates[state.selectedIdx];
+        const openEl = document.getElementById('hudOpeningReadout');
+        if (openEl && state.opening) {
+          openEl.textContent = `Y${state.opening.rootYaw}${state.opening.rootFlip ? 'F' : 'N'} • +${Math.round(state.opening.colorPhaseOffset)}° • ${state.opening.seed}`;
+        }
+        document.getElementById('hudSideReadout').textContent = cand
+          ? `Side ${cand.sideNum}/${cand.sideTotal} • Var ${cand.varNum}/${cand.varTotal}`
+          : 'Side 0/0 • Var 0/0';
+
+        const pill = document.getElementById('perimeterPill');
+        const dot = document.getElementById('perimeterDot');
+        const txt = document.getElementById('perimeterText');
+        if (state.gameOver) {
+          pill.className = 'glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-semibold flex items-center gap-1.5 text-rose-300 border-rose-500/40';
+          dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-400';
+          txt.textContent = `R=${state.boundaryRadius} • Saturated`;
+        } else if (state.breachWarning) {
+          pill.className = 'glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-semibold flex items-center gap-1.5 text-amber-300 border-amber-500/40';
+          dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+          txt.textContent = `R=${state.boundaryRadius} • Near Ring`;
+        } else {
+          pill.className = 'glass-panel rounded-full px-2.5 py-1 text-[9px] sm:text-[10px] font-semibold flex items-center gap-1.5 text-emerald-300 border-emerald-500/30';
+          dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+          txt.textContent = `R=${state.boundaryRadius} • Exp @ ${state.expansionThresholdPct}%`;
+        }
+      }
+
+      function renderSparkline() {
+        const sc = document.getElementById('sparklineCanvas');
+        const sctx = sc.getContext('2d');
+        const w = sc.width, h = sc.height;
+        sctx.clearRect(0, 0, w, h);
+
+        // Subtle grid lines
+        sctx.strokeStyle = 'rgba(148,163,184,0.12)';
+        sctx.lineWidth = 1;
+        for (let i = 1; i <= 3; i++) {
+          const y = (h / 4) * i;
+          sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(w, y); sctx.stroke();
+        }
+
+        const hist = trainer.history;
+        if (hist.length === 0) {
+          sctx.fillStyle = 'rgba(148,163,184,0.5)';
+          sctx.font = '10px "JetBrains Mono", monospace';
+          sctx.textAlign = 'center';
+          sctx.fillText('Run Train +25 Ep or Auto-Train to plot', w / 2, h / 2 + 3);
+          return;
+        }
+
+        let minV = 20, maxV = 65;
+        for (const p of hist) {
+          if (p.cov < minV) minV = p.cov;
+          if (p.bestCov > maxV) maxV = p.bestCov;
+        }
+        minV = Math.max(0, minV - 3);
+        maxV = Math.max(minV + 10, maxV + 4);
+        const xStep = hist.length > 1 ? (w - 8) / (hist.length - 1) : 0;
+        const mapY = val => h - 6 - ((val - minV) / (maxV - minV)) * (h - 14);
+
+        // Episode coverage line (sky)
+        sctx.beginPath();
+        hist.forEach((p, i) => {
+          const x = 4 + i * xStep, y = mapY(p.cov);
+          if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+        });
+        sctx.strokeStyle = 'rgba(56,189,248,0.85)';
+        sctx.lineWidth = 1.5;
+        sctx.stroke();
+
+        // Running best line (emerald)
+        sctx.beginPath();
+        hist.forEach((p, i) => {
+          const x = 4 + i * xStep, y = mapY(p.bestCov);
+          if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+        });
+        sctx.strokeStyle = '#34d399';
+        sctx.lineWidth = 2;
+        sctx.stroke();
+
+        sctx.fillStyle = '#94a3b8';
+        sctx.font = '9px "JetBrains Mono", monospace';
+        sctx.textAlign = 'left';
+        sctx.fillText(`${maxV.toFixed(0)}%`, 4, 10);
+        sctx.fillText(`${minV.toFixed(0)}%`, 4, h - 3);
+      }
+
+      function renderWeightsList() {
+        const box = document.getElementById('weightsList');
+        box.innerHTML = '';
+        for (const f of FEATURE_META) {
+          const v = trainer.bestWeights[f.key] ?? 0;
+          const pct = Math.min(100, (Math.abs(v) / 5) * 100);
+          const pos = v >= 0;
+          const row = document.createElement('div');
+          row.className = 'flex items-center gap-1.5';
+          row.innerHTML = `
+            <span class="w-[74px] text-slate-300 truncate" title="${f.desc}">${f.label}</span>
+            <div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
+              <div class="h-full rounded-full ${pos ? 'bg-emerald-400' : 'bg-rose-400'}" style="width:${pct.toFixed(1)}%"></div>
+            </div>
+            <span class="w-[38px] text-right tabular-nums ${pos ? 'text-emerald-300' : 'text-rose-300'}">${pos ? '+' : ''}${v.toFixed(2)}</span>
+          `;
+          box.appendChild(row);
+        }
+      }
+
+      function updateTrainerUI() {
+        document.getElementById('trEpisodes').textContent = String(trainer.episodes);
+        document.getElementById('trBestCov').textContent = `${trainer.bestCovPct.toFixed(1)}%`;
+        document.getElementById('trBestArea').textContent = trainer.bestArea >= 1000 ? `${(trainer.bestArea / 1000).toFixed(1)}k` : String(Math.round(trainer.bestArea));
+        document.getElementById('trBestLv').textContent = String(trainer.bestLevel);
+
+        const active = trainer.running || state.watchMode;
+        document.getElementById('btnStopTrainer').disabled = !active;
+        document.getElementById('trStateDot').className = `w-2 h-2 rounded-full ${trainer.running ? 'bg-violet-400 animate-pulse' : state.watchMode ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`;
+        document.getElementById('trainerDot').className = `w-2 h-2 rounded-full ${trainer.running ? 'bg-violet-400 animate-pulse' : state.watchMode ? 'bg-emerald-400 animate-pulse' : 'bg-sky-400'}`;
+
+        renderSparkline();
+        renderWeightsList();
+      }
+
+      // ============================================================
+      // 11. EXPORT OPTIMIZED HAT TEXTURE CODE GENERATOR
+      // ============================================================
+      let exportMode = 'js';
+
+      function buildExportPayload() {
+        const totalTiles = state.nodeSet.listAll().length;
+        const tel = state.chunkStore.getTelemetry(totalTiles);
+        return {
+          generator: 'Hat Orbit Optimized Hat Texture Generator v1',
+          exportedAt: new Date().toISOString(),
+          monotile: {
+            edges: 13,
+            tileScale: TILE_SCALE,
+            hatAreaPx2: +HAT_AREA.toFixed(2),
+            localVertices: HAT_BASE.localVertices.map(v => [+v.x.toFixed(6), +v.y.toFixed(6)])
+          },
+          policyWeights: cloneWeights(trainer.bestWeights),
+          trainingStats: {
+            episodes: trainer.episodes,
+            generations: trainer.generation,
+            bestCoveragePct: +trainer.bestCovPct.toFixed(2),
+            bestAreaPx2: +trainer.bestArea.toFixed(2),
+            bestLevel: trainer.bestLevel
+          },
+          openingConfig: {
+            randomOpening: state.randomOpening,
+            innerOffsetMaxPx: OPENING_OFFSET_MAX_PX,
+            policyTemperature: state.policyTemperature,
+            samplingMode: state.policyTemperature > 0.01 ? 'softmax-top12+epsilon' : 'greedy-argmax',
+            currentOpening: {
+              seed: state.opening.seed,
+              rootYaw: state.opening.rootYaw,
+              rootFlip: state.opening.rootFlip,
+              rootOrigin: state.opening.rootOrigin,
+              colorPhaseOffset: state.opening.colorPhaseOffset
+            }
+          },
+          expansionSchedule: state.expansionSchedule,
+          compressionTelemetry: {
+            naiveBytesPerTile: NAIVE_BYTES_PER_TILE,
+            chunkRecordBytes: CHUNK_RECORD_BYTES,
+            chunkHeaderBytes: CHUNK_HEADER_BYTES,
+            totalTiles,
+            naiveBytes: tel.naiveBytes,
+            compressedBytes: tel.compressedBytes,
+            ratio: +tel.ratio.toFixed(2)
+          },
+          layout: state.chunkStore.serialize()
+        };
+      }
+
+      function generateExportJs() {
+        const payload = buildExportPayload();
+        return `/**
+ * Hat Orbit — Standalone Optimized Hat-Tiling Texture Generator
+ * Generated: ${payload.exportedAt}
+ * Layout: ${payload.compressionTelemetry.totalTiles} tiles | ${payload.layout.chunks.length} chunks + ${payload.layout.delta.length} delta tiles (${payload.compressionTelemetry.ratio}x vs naive)
+ *
+ * NOTE (Local Packing vs Exact H/T/P/F Substitution):
+ * This layout and POLICY_WEIGHTS derive from a trained greedy local edge-by-edge
+ * packing policy inside a circular boundary. Exact H/T/P/F hierarchical substitution
+ * guarantees an infinite gap-free aperiodic plane tiling; use this snippet for
+ * finite ring decals, baked lookup textures, or fast GPU Tile-ID picking buffers.
+ */
+
+export const TILE_SCALE = ${TILE_SCALE};
+export const GOLDEN_ANGLE = ${GOLDEN_ANGLE};
+export const HAT_LOCAL_VERTICES = ${JSON.stringify(payload.monotile.localVertices)};
+export const POLICY_WEIGHTS = ${JSON.stringify(payload.policyWeights, null, 2)};
+export const OPENING_CONFIG = ${JSON.stringify(payload.openingConfig, null, 2)};
+export const EXPANSION_SCHEDULE = ${JSON.stringify(payload.expansionSchedule, null, 2)};
+export const CHUNKED_LAYOUT = ${JSON.stringify(payload.layout, null, 2)};
+
+export function idToPickRgb(id) {
+  const v = Math.max(0, Math.min(0xffffff, id | 0));
+  return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255 };
+}
+
+export function tileColorForId(id, phaseOffset = OPENING_CONFIG.currentOpening.colorPhaseOffset) {
+  const hue = (((id * GOLDEN_ANGLE) + phaseOffset) % 360 + 360) % 360;
+  const sat = 66 + (id % 3) * 11;
+  const lit = 44 + ((id * 7) % 3) * 7;
+  return \`hsl(\${hue.toFixed(1)}, \${sat}%, \${lit}%)\`;
+}
+
+export function decodeChunk(chunk) {
+  const bin = atob(chunk.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const scale = CHUNKED_LAYOUT.quantScale;
+  const tiles = [];
+  for (let i = 0; i < chunk.tileCount; i++) {
+    const off = i * CHUNKED_LAYOUT.recordBytes;
+    const dx = view.getInt16(off, true) / scale;
+    const dy = view.getInt16(off + 2, true) / scale;
+    const code = view.getUint8(off + 4);
+    tiles.push({
+      id: chunk.tileIdBase + i,
+      x: chunk.originX + dx,
+      y: chunk.originY + dy,
+      yaw: code & 0x07,
+      flip: ((code >> 3) & 0x01) === 1,
+      mateSide: (code >> 4) & 0x0f
+    });
+  }
+  return tiles;
+}
+
+/** Bake unique Tile-ID or Golden-Ratio HSL texture onto an offscreen canvas */
+export function bakeHatTexture(canvas, { idBuffer = false, scale = 1 } = {}) {
+  const ctx = canvas.getContext('2d');
+  const cx = canvas.width * 0.5, cy = canvas.height * 0.5;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const all = [
+    ...CHUNKED_LAYOUT.chunks.flatMap(decodeChunk),
+    ...CHUNKED_LAYOUT.delta
+  ];
+  for (const t of all) {
+    const angle = t.yaw * (Math.PI / 3);
+    const c = Math.cos(angle), s = Math.sin(angle);
+    ctx.beginPath();
+    HAT_LOCAL_VERTICES.forEach(([vx, vy], i) => {
+      const px = t.flip ? -vx : vx;
+      const gx = cx + (t.x + (px * c - vy * s) * TILE_SCALE) * scale;
+      const gy = cy + (t.y + (px * s + vy * c) * TILE_SCALE) * scale;
+      if (i === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+    });
+    ctx.closePath();
+    if (idBuffer) {
+      const rgb = idToPickRgb(t.id);
+      ctx.fillStyle = \`rgb(\${rgb.r},\${rgb.g},\${rgb.b})\`;
+    } else {
+      ctx.fillStyle = tileColorForId(t.id);
+    }
+    ctx.fill();
+  }
+  return all.length;
+}
+`;
+      }
+
+      function renderExportModal() {
+        const text = exportMode === 'js'
+          ? generateExportJs()
+          : JSON.stringify(buildExportPayload(), null, 2);
+        document.getElementById('exportCodeBox').textContent = text;
+        const tiles = state.nodeSet.listAll().length;
+        const tel = state.chunkStore.getTelemetry(tiles);
+        document.getElementById('exportMeta').textContent = `${formatBytes(text.length)} • ${tel.chunkCount} chunks • ${tel.deltaTiles} delta tiles • ${tel.ratio.toFixed(1)}x compression`;
+        document.getElementById('btnTabJs').className = exportMode === 'js'
+          ? 'ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+          : 'ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-600/60 text-slate-300';
+        document.getElementById('btnTabJson').className = exportMode === 'json'
+          ? 'ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+          : 'ctrl-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-600/60 text-slate-300';
+      }
+
+      function copyTextSafe(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('Copied to clipboard!')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Copied to clipboard!'); } catch (e) { showToast('Copy failed — select manually'); }
+        document.body.removeChild(ta);
+      }
+
+      // ============================================================
+      // 12. CAMERA & CANVAS RENDERING
+      // ============================================================
+      function resizeCanvas() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        viewW = window.innerWidth; viewH = window.innerHeight;
+        canvas.width = Math.floor(viewW * dpr); canvas.height = Math.floor(viewH * dpr);
+        canvas.style.width = `${viewW}px`; canvas.style.height = `${viewH}px`;
+      }
+
+      function updateCamera(dt) {
+        const pad = state.boundaryRadius * 1.16;
+        let minX = -pad, maxX = pad, minY = -pad, maxY = pad;
+        for (const t of state.nodeSet.listAll()) {
+          minX = Math.min(minX, t.worldOrigin.x - t.geom.radius * 1.8);
+          maxX = Math.max(maxX, t.worldOrigin.x + t.geom.radius * 1.8);
+          minY = Math.min(minY, t.worldOrigin.y - t.geom.radius * 1.8);
+          maxY = Math.max(maxY, t.worldOrigin.y + t.geom.radius * 1.8);
+        }
+        const spanX = maxX - minX, spanY = maxY - minY;
+        const targetZoom = Math.max(0.28, Math.min(1.45, Math.min((viewW * 0.88) / spanX, (viewH * 0.72) / spanY)));
+        const lerp = 1 - Math.exp(-4.5 * dt);
+        state.cam.x += ((minX + maxX) * 0.5 - state.cam.x) * lerp;
+        state.cam.y += ((minY + maxY) * 0.5 - state.cam.y) * lerp;
+        state.cam.zoom += (targetZoom - state.cam.zoom) * lerp;
+      }
+
+      function screenToWorld(sx, sy) {
+        return {
+          x: (sx - viewW * 0.5) / state.cam.zoom + state.cam.x,
+          y: (sy - viewH * 0.5) / state.cam.zoom + state.cam.y
+        };
+      }
+
+      function drawPolygon(geom, fill, stroke, lineWidth = 2, alpha = 1) {
+        ctx.save(); ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        geom.vertices.forEach((v, i) => (i === 0 ? ctx.moveTo(v.x, v.y) : ctx.lineTo(v.x, v.y)));
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+        ctx.restore();
+      }
+
+      function render() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, viewW, viewH);
+
+        ctx.save();
+        ctx.translate(viewW * 0.5, viewH * 0.5);
+        ctx.scale(state.cam.zoom, state.cam.zoom);
+        ctx.translate(-state.cam.x, -state.cam.y);
+
+        // Previous frozen expansion ring guides
+        for (let i = 0; i < state.expansionSchedule.length - 1; i++) {
+          const ex = state.expansionSchedule[i];
+          ctx.beginPath();
+          ctx.arc(BOARD_CENTER.x, BOARD_CENTER.y, ex.radius, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(139,92,246,0.22)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 7]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Active outer ring boundary
+        ctx.beginPath();
+        ctx.arc(BOARD_CENTER.x, BOARD_CENTER.y, state.boundaryRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = state.breachWarning ? 'rgba(245,158,11,0.65)' : 'rgba(56,189,248,0.42)';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([10, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Inner near-ring guide
+        ctx.beginPath();
+        ctx.arc(BOARD_CENTER.x, BOARD_CENTER.y, Math.max(20, state.boundaryRadius - 24), 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Cluster tiles & 13 side markers
+        for (const t of state.nodeSet.listAll()) {
+          const isHover = t.id === state.hoveredTileId;
+          const isFrozen = state.chunkStore.tileChunkMap.has(t.id);
+          if (state.idBufferView) {
+            drawPolygon(t.geom, t.visual.pick.css, isHover ? '#ffffff' : 'rgba(148,163,184,0.45)', isHover ? 2.8 : 1.0, 1);
+          } else {
+            drawPolygon(t.geom, t.visual.color, isHover ? '#ffffff' : (isFrozen ? 'rgba(226,232,240,0.45)' : t.visual.light), isHover ? 3 : 1.8, isFrozen ? 0.88 : 0.96);
+          }
+
+          if (!state.idBufferView) {
+            for (const e of t.geom.edges) {
+              ctx.beginPath();
+              ctx.arc(e.mid.x, e.mid.y, t.occupiedEdges.has(e.index) ? 1.2 : 2.1, 0, Math.PI * 2);
+              ctx.fillStyle = t.occupiedEdges.has(e.index) ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.6)';
+              ctx.fill();
+            }
+          }
+
+          if (t.ringMetrics && t.ringMetrics.nearOuterRing && !state.idBufferView) {
+            ctx.beginPath();
+            ctx.moveTo(t.worldOrigin.x, t.worldOrigin.y);
+            ctx.lineTo(t.ringMetrics.outerPt.x, t.ringMetrics.outerPt.y);
+            ctx.strokeStyle = 'rgba(251,191,36,0.65)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+
+          // Crisp tile ID label in ID Buffer mode or on hover
+          if (state.idBufferView || isHover) {
+            ctx.save();
+            ctx.font = 'bold 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(255,255,255,0.88)';
+            ctx.fillText(String(t.id), t.worldOrigin.x, t.worldOrigin.y);
+            ctx.restore();
+          }
+        }
+
+        // Active normal-cut [min, max] span, -n ray probes, seat ghost & active piece
+        const cand = state.candidates[state.selectedIdx];
+        if (cand && !state.gameOver) {
+          if (cand.rayProbe && !state.idBufferView) {
+            ctx.beginPath();
+            ctx.moveTo(cand.rayProbe.spanStart.x, cand.rayProbe.spanStart.y);
+            ctx.lineTo(cand.rayProbe.spanEnd.x, cand.rayProbe.spanEnd.y);
+            ctx.strokeStyle = 'rgba(56,189,248,0.85)';
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+
+            for (const r of cand.rayProbe.rays) {
+              ctx.beginPath();
+              ctx.moveTo(r.start.x, r.start.y);
+              ctx.lineTo(r.end.x, r.end.y);
+              ctx.strokeStyle = r.blocked ? 'rgba(244,63,94,0.6)' : 'rgba(52,211,153,0.28)';
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+            }
+          }
+
+          const activeVis = tileColorForId(state.activeTileId);
+          drawPolygon(cand.seatedGeom, 'rgba(56,189,248,0.12)', 'rgba(56,189,248,0.75)', 2, 1);
+
+          ctx.beginPath();
+          ctx.moveTo(cand.launchStart.x, cand.launchStart.y);
+          ctx.lineTo(cand.seatTarget.x, cand.seatTarget.y);
+          ctx.strokeStyle = 'rgba(196,181,253,0.45)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const curPos = {
+            x: cand.launchStart.x + (cand.seatTarget.x - cand.launchStart.x) * state.progress,
+            y: cand.launchStart.y + (cand.seatTarget.y - cand.launchStart.y) * state.progress
+          };
+          drawPolygon(
+            computeTileGeometry(cand.childYaw, cand.childFlip, curPos),
+            state.idBufferView ? activeVis.pick.css : activeVis.color,
+            '#ffffff',
+            2.4,
+            0.96
+          );
+        }
+
+        // Particles
+        for (const p of state.particles) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * (p.life / p.maxLife), 0, Math.PI * 2);
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+
+      // ============================================================
+      // 13. MAIN LOOP & INPUT BINDINGS
+      // ============================================================
+      function tick(now) {
+        const dt = Math.min(0.05, (now - state.lastTime) / 1000 || 0.016);
+        state.lastTime = now;
+
+        if (!state.gameOver && state.watchMode && state.candidates.length > 0) {
+          state.watchTimer += dt * state.watchSpeed;
+          const stepThreshold = state.watchSpeed >= 12 ? 0.06 : 0.45;
+          if (state.watchTimer >= stepThreshold) {
+            state.watchTimer = 0;
+            const bestIdx = pickBestCandidateIndex(state.candidates, trainer.bestWeights, state.nodeSet.listAll(), state.boundaryRadius, {
+              temperature: state.policyTemperature,
+              epsilon: Math.min(0.15, state.policyTemperature * 0.12),
+              rng: state.opening.rng
+            });
+            if (bestIdx >= 0) {
+              state.selectedIdx = bestIdx;
+              state.progress = 1;
+              lockPiece();
+            }
+          } else {
+            state.progress = Math.min(0.95, state.watchTimer / stepThreshold);
+          }
+        }
+
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const p = state.particles[i];
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          p.vx *= 0.94; p.vy *= 0.94; p.life -= dt;
+          if (p.life <= 0) state.particles.splice(i, 1);
+        }
+
+        updateCamera(dt);
+        render();
+        requestAnimationFrame(tick);
+      }
+
+      // Manual Game Controls
+      document.getElementById('btnPrev').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.PREV_SIDE }));
+      document.getElementById('btnNext').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.NEXT_SIDE }));
+      document.getElementById('btnStep').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.STEP_INWARD }));
+      document.getElementById('btnHoldBottom').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.SWAP_HOLD }));
+      document.getElementById('btnHoldTop').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.SWAP_HOLD }));
+      document.getElementById('btnLock').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.LOCK }));
+      document.getElementById('btnReset').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.RESET }));
+      document.getElementById('btnResetGameOver').addEventListener('click', () => dispatchAction({ type: ACTION_TYPE.RESET }));
+
+      // Tokens & ID Buffer Toggles
+      document.getElementById('btnToggleTokens').addEventListener('click', () => {
+        document.getElementById('tokenDebugPanel').classList.toggle('hidden');
+      });
+      document.getElementById('btnIdBuffer').addEventListener('click', () => {
+        state.idBufferView = !state.idBufferView;
+        document.getElementById('idBufDot').className = state.idBufferView
+          ? 'w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]'
+          : 'w-2 h-2 rounded-full bg-slate-500';
+        renderPreviews();
+        showToast(state.idBufferView ? 'Exact 24-bit RGB Tile-ID Buffer ON' : 'Golden-Ratio Unique Color View ON');
+      });
+
+      // Trainer Drawer & Controls
+      const trainerPanel = document.getElementById('trainerPanel');
+      document.getElementById('btnTrainer').addEventListener('click', () => {
+        trainerPanel.classList.toggle('hidden');
+        updateTrainerUI();
+      });
+      document.getElementById('btnCloseTrainer').addEventListener('click', () => trainerPanel.classList.add('hidden'));
+      document.getElementById('btnTrain25').addEventListener('click', () => startBatchTraining(25));
+      document.getElementById('btnAutoTrain').addEventListener('click', () => startAutoTraining());
+      document.getElementById('btnWatchBest').addEventListener('click', () => startWatchBest());
+      document.getElementById('btnStopTrainer').addEventListener('click', () => stopAllAgent());
+      document.getElementById('btnResetWeights').addEventListener('click', () => {
+        stopAllAgent();
+        trainer.episodes = 0;
+        trainer.generation = 0;
+        trainer.population = [];
+        trainer.evalIdx = 0;
+        trainer.meanWeights = defaultWeights();
+        trainer.bestWeights = defaultWeights();
+        trainer.bestFitness = -Infinity;
+        trainer.bestCovPct = 0;
+        trainer.bestArea = 0;
+        trainer.bestLevel = 1;
+        trainer.history = [];
+        document.getElementById('trStatusLine').textContent = 'Weights & learning history reset.';
+        updateTrainerUI();
+      });
+
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.watchSpeed = Number(btn.dataset.speed) || 4;
+          document.querySelectorAll('.speed-btn').forEach(b => {
+            b.className = b === btn
+              ? 'speed-btn flex-1 py-1 rounded bg-sky-500/30 border border-sky-400/60 font-mono font-bold text-white'
+              : 'speed-btn flex-1 py-1 rounded bg-slate-800 border border-slate-600/60 font-mono font-bold text-slate-300';
+          });
+        });
+      });
+
+      document.getElementById('threshSlider').addEventListener('input', (e) => {
+        state.expansionThresholdPct = Number(e.target.value) || 42;
+        document.getElementById('threshLabel').textContent = `${state.expansionThresholdPct}%`;
+        updateHud();
+      });
+      document.getElementById('tempSlider').addEventListener('input', (e) => {
+        state.policyTemperature = Number(e.target.value);
+        document.getElementById('tempLabel').textContent = state.policyTemperature.toFixed(2);
+      });
+      document.getElementById('chkRandomOpening').addEventListener('change', (e) => {
+        state.randomOpening = !!e.target.checked;
+        showToast(state.randomOpening ? 'Random opening enabled' : 'Fixed canonical opening (Y0N)');
+      });
+      document.getElementById('btnNewSeed').addEventListener('click', () => {
+        document.getElementById('seedInput').value = '';
+        state.randomOpening = true;
+        document.getElementById('chkRandomOpening').checked = true;
+        resetGame();
+        showToast(`New opening: Y${state.opening.rootYaw}${state.opening.rootFlip ? 'F' : 'N'} • ${state.opening.seed}`);
+      });
+
+      // Export Modal
+      const exportModal = document.getElementById('exportModal');
+      const openExport = () => { renderExportModal(); exportModal.classList.remove('hidden'); };
+      const closeExport = () => exportModal.classList.add('hidden');
+      document.getElementById('btnExport').addEventListener('click', openExport);
+      document.getElementById('btnGoOpenExport').addEventListener('click', () => {
+        document.getElementById('gameOverModal').classList.add('hidden');
+        openExport();
+      });
+      document.getElementById('btnCloseExport').addEventListener('click', closeExport);
+      exportModal.addEventListener('click', (e) => { if (e.target === exportModal) closeExport(); });
+      document.getElementById('btnTabJs').addEventListener('click', () => { exportMode = 'js'; renderExportModal(); });
+      document.getElementById('btnTabJson').addEventListener('click', () => { exportMode = 'json'; renderExportModal(); });
+      document.getElementById('btnCopyExport').addEventListener('click', () => {
+        copyTextSafe(document.getElementById('exportCodeBox').textContent);
+      });
+      document.getElementById('btnDownloadExport').addEventListener('click', () => {
+        const text = document.getElementById('exportCodeBox').textContent;
+        const ext = exportMode === 'js' ? 'js' : 'json';
+        const mime = exportMode === 'js' ? 'application/javascript' : 'application/json';
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `hat-orbit-texture-generator.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded hat-orbit-texture-generator.${ext}`);
+      });
+
+      // Hover Tile Inspector (for exact RGB Tile-ID picking verification)
+      const hoverInspector = document.getElementById('hoverInspector');
+      canvas.addEventListener('mousemove', (e) => {
+        const w = screenToWorld(e.clientX, e.clientY);
+        let hit = null;
+        const all = state.nodeSet.listAll();
+        for (let i = all.length - 1; i >= 0; i--) {
+          const t = all[i];
+          const dx = w.x - t.worldOrigin.x, dy = w.y - t.worldOrigin.y;
+          if (dx * dx + dy * dy > t.geom.radius * t.geom.radius) continue;
+          if (pointInNonConvexHat(w, t.geom.vertices)) { hit = t; break; }
+        }
+        if (hit) {
+          state.hoveredTileId = hit.id;
+          const chunkId = state.chunkStore.tileChunkMap.get(hit.id);
+          document.getElementById('hiSwatch').style.background = state.idBufferView ? hit.visual.pick.css : hit.visual.color;
+          document.getElementById('hiTitle').textContent = `Tile #${hit.id}`;
+          document.getElementById('hiChunk').textContent = chunkId ? `C${chunkId}` : 'Δ';
+          document.getElementById('hiColor').textContent = state.idBufferView
+            ? `ID RGB(${hit.visual.pick.r},${hit.visual.pick.g},${hit.visual.pick.b}) • ${hit.visual.pick.hex}`
+            : `${hit.visual.hex} • Pick(${hit.visual.pick.r},${hit.visual.pick.g},${hit.visual.pick.b})`;
+          document.getElementById('hiGeom').textContent = `Y${normalizeYaw(hit.globalYaw)}${hit.globalFlipped ? 'F' : 'N'} • M${hit.mateSide} • (${Math.round(hit.worldOrigin.x)}, ${Math.round(hit.worldOrigin.y)})`;
+          hoverInspector.style.left = `${Math.min(viewW - 210, e.clientX + 14)}px`;
+          hoverInspector.style.top = `${Math.max(70, e.clientY - 12)}px`;
+          hoverInspector.classList.remove('hidden');
+        } else {
+          state.hoveredTileId = null;
+          hoverInspector.classList.add('hidden');
+        }
+      });
+      canvas.addEventListener('mouseleave', () => {
+        state.hoveredTileId = null;
+        hoverInspector.classList.add('hidden');
+      });
+
+      // Keyboard Controls
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { closeExport(); trainerPanel.classList.add('hidden'); return; }
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') dispatchAction({ type: ACTION_TYPE.PREV_SIDE });
+        else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') dispatchAction({ type: ACTION_TYPE.NEXT_SIDE });
+        else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') dispatchAction({ type: ACTION_TYPE.STEP_INWARD });
+        else if (e.key === 'h' || e.key === 'H') dispatchAction({ type: ACTION_TYPE.SWAP_HOLD });
+        else if (e.key === 'i' || e.key === 'I') document.getElementById('btnIdBuffer').click();
+        else if (e.key === ' ' || e.key === 'Enter') {
+          if (exportModal.classList.contains('hidden')) {
+            e.preventDefault();
+            dispatchAction({ type: ACTION_TYPE.LOCK });
+          }
+        }
+      });
+
+      // Touch Controls
+      let touchStartX = 0, touchStartY = 0;
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) { touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY; }
+      }, { passive: true });
+      canvas.addEventListener('touchend', (e) => {
+        if (e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.hypot(dx, dy) < 28) return;
+        if (Math.abs(dx) > Math.abs(dy)) dispatchAction({ type: dx < 0 ? ACTION_TYPE.PREV_SIDE : ACTION_TYPE.NEXT_SIDE });
+        else if (dy > 0) dispatchAction({ type: ACTION_TYPE.STEP_INWARD });
+        else dispatchAction({ type: ACTION_TYPE.LOCK });
+      }, { passive: true });
+
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        resetGame();
+        updateTrainerUI();
+        state.lastTime = performance.now();
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
