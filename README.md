@@ -31,3 +31,9 @@ python3 hat_orbit_trainer.py --episodes 50 --max-tiles 35 --temp 0.35 --out-dir 
 ```
 ### optimally this may give a rotation for chiral iteration which allows a hat based linked list to be iteratable and indexable by int and RGB code while also traversable through possible adjoined sides.
 ![rotarygif](https://github.com/willWallace-RIT/hat-Agent-Trainer/blob/main/rotary.gif)
+
+this leads to this kind of class/array/tree/linked list data structure
+[hatnode.js](https://github.com/willWallace-RIT/hatNode.js)
+
+this is the original game prototype:
+[hatris](https://linkowski.itch.io/hatris)
